@@ -1,0 +1,45 @@
+version: "3.9"
+
+services:
+  # PostgreSQL local (optionnel — on utilise Supabase cloud en dev)
+  # Décommente si tu veux une base locale
+  # db:
+  #   image: postgres:16-alpine
+  #   ports:
+  #     - "5432:5432"
+  #   environment:
+  #     POSTGRES_USER: artisanflow
+  #     POSTGRES_PASSWORD: artisanflow_dev
+  #     POSTGRES_DB: artisanflow
+  #   volumes:
+  #     - pgdata:/var/lib/postgresql/data
+
+  # Redis — Files d'attente et cache
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+
+  # Backend FastAPI (pour la production — en dev on lance uvicorn directement)
+  # backend:
+  #   build: ./backend
+  #   ports:
+  #     - "8000:8000"
+  #   env_file:
+  #     - ./backend/.env
+  #   depends_on:
+  #     - redis
+
+  # Frontend Next.js (pour la production — en dev on lance npm run dev directement)
+  # frontend:
+  #   build: ./frontend
+  #   ports:
+  #     - "3000:3000"
+  #   depends_on:
+  #     - backend
+
+volumes:
+  pgdata:
+  redisdata:
