@@ -1,5 +1,6 @@
 import os
 import uuid
+from fastapi import Request
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends
@@ -114,3 +115,48 @@ def confirm_payment(invoice_id: str, db: Session = Depends(get_db)):
         "status": "paid",
         "payment_date": now.isoformat()
     }
+
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+
+@router.post("/webhook")
+async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
+    """
+    Webhook Stripe officiel pour valider les paiements asynchrones en production.
+    Événement principal : checkout.session.completed
+    """
+    payload = await request.body()
+    sig_header = request.headers.get("stripe-signature")
+
+    event = None
+
+    if STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and sig_header:
+        try:
+            import stripe
+            event = stripe.Webhook.construct_event(
+                payload, sig_header, STRIPE_WEBHOOK_SECRET
+            )
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Webhook signature verification failed: {e}")
+    else:
+        # Traitement direct du JSON si test sans clé webhook
+        try:
+            event = json.loads(payload.decode("utf-8"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    event_type = event.get("type", "")
+
+    if event_type == "checkout.session.completed":
+        session_data = event.get("data", {}).get("object", {})
+        invoice_id = session_data.get("metadata", {}).get("invoice_id") or session_data.get("client_reference_id")
+        
+        if invoice_id:
+            now = datetime.now(timezone.utc)
+            db.execute(
+                text("UPDATE invoices SET status = 'paid', payment_date = :now WHERE id = :id"),
+                {"id": invoice_id, "now": now}
+            )
+            db.commit()
+            print(f"[STRIPE WEBHOOK] Facture {invoice_id} marquée 'paid' avec succès.")
+
+    return {"status": "success", "event": event_type}
