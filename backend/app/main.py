@@ -1,34 +1,17 @@
-from fastapi import FastAPI
+# backend/app/main.py (extrait CORS)
 from fastapi.middleware.cors import CORSMiddleware
-from app.core.config import get_settings
 
-settings = get_settings()
+origins = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://*.artisanflow.fr",
+    "https://artisanflow.fr",
+]
 
-app = FastAPI(
-    title=settings.APP_NAME,
-    version=settings.APP_VERSION,
-    description="L'entreprise administrative intelligente des artisans.",
-)
-
-# CORS — Autoriser le frontend Next.js à communiquer avec l'API
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],  # Next.js en dev
+    allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.get("/")
-async def root():
-    return {
-        "app": settings.APP_NAME,
-        "version": settings.APP_VERSION,
-        "status": "online",
-    }
-
-
-@app.get("/health")
-async def health_check():
-    return {"status": "healthy"}
