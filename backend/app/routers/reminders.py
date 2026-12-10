@@ -1,181 +1,316 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+import io
+import datetime
+from typing import Optional, List
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import text
-from typing import Optional, List
-from datetime import datetime
-import uuid
 from app.database import get_db
-from app.services.pdf_generator import generate_invoice_pdf, PDFGenerator
-from app.services.email import send_reminder_email
-from app.routers.settings import get_tenant_company_info
+from app.services.email_service import build_email_template, send_email_with_attachments
+from reportlab.lib.pagesizes import A4
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib import colors
 
-router = APIRouter(prefix="/reminders", tags=["Reminders"])
-DEFAULT_TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+router = APIRouter(prefix="/reminders", tags=["reminders"])
 
-@router.get("/")
-def list_reminders(
-    tenant_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
-):
-    active_tenant = tenant_id or DEFAULT_TENANT_ID
+# Taux légal x3 (Article L.441-10 C.Com) : env. 15.21% annuel
+ANNUAL_PENALTY_RATE = 0.1521
+FIXED_RECOVERY_INDEMNITY = 40.00
 
-    query = text("""
-        SELECT
-            r.id,
-            r.tenant_id,
-            r.invoice_id,
-            r.status,
-            COALESCE(r.level, 'R1') as level,
-            r.recipient_email,
-            r.created_at,
-            i.invoice_number,
-            i.number,
-            COALESCE(c.client_name, c.name, i.client_name, 'Client Particulier') as client_name,
-            c.phone as client_phone,
-            COALESCE(i.total_ttc, CAST(i.amount_ttc_cents AS numeric) / 100.0, 0) as total_ttc,
-            i.due_date,
-            i.issue_date
-        FROM reminders r
-        JOIN invoices i ON r.invoice_id = i.id
-        LEFT JOIN clients c ON i.client_id = c.id
-        WHERE r.tenant_id = :t AND r.status IN ('draft', 'prepared', 'pending', 'brouillon', 'attente')
-        ORDER BY r.created_at DESC
-    """)
-    rows = db.execute(query, {"t": active_tenant}).mappings().all()
 
-    results = []
-    for r in rows:
-        inv_num = r["invoice_number"] or r["number"] or "FAC-2026"
-        ttc = float(r["total_ttc"] or 0.0)
+def calculate_overdue_penalties(total_ttc: float, days_overdue: int):
+    """
+    Calcule les pénalités de retard légales BTP :
+    - Intérêts journaliers au taux légal x3
+    - Indemnité forfaitaire de 40 €
+    """
+    if days_overdue <= 0:
+        return {
+            "days_overdue": 0,
+            "interest_amount": 0.0,
+            "fixed_indemnity": 0.0,
+            "total_due_with_penalties": total_ttc,
+            "level": 0
+        }
 
-        days_overdue = 12
-        if r["due_date"]:
-            try:
-                due_d = datetime.strptime(str(r["due_date"])[:10], "%Y-%m-%d").date()
-                days_overdue = max(0, (datetime.now().date() - due_d).days)
-            except Exception:
-                days_overdue = 15
+    # Intérêts prorata temporis journalier
+    daily_rate = ANNUAL_PENALTY_RATE / 365.0
+    interest = round(total_ttc * daily_rate * days_overdue, 2)
+    fixed = FIXED_RECOVERY_INDEMNITY
+    total = round(total_ttc + interest + fixed, 2)
 
-        results.append({
-            "id": str(r["id"]),
-            "invoice_id": str(r["invoice_id"]),
-            "invoice_number": inv_num,
-            "client_name": r["client_name"],
-            "client_phone": r["client_phone"] or "",
-            "level": r["level"],
-            "status": r["status"] or "pending",
-            "recipient_email": r["recipient_email"] or "client@example.com",
-            "total_ttc": ttc,
-            "amount_due": ttc,
-            "days_overdue": days_overdue,
-            "suggested_action": f"Relance amiable niveau 1 - Facture {inv_num} ({ttc:.2f} €) - Indemnité forfaitaire 40 € Art. L.441-10",
-            "created_at": r["created_at"].isoformat() if r["created_at"] else None
-        })
-
-    if not results:
-        overdue_inv = db.execute(text("""
-            SELECT i.id, i.invoice_number, i.number, i.total_ttc, i.amount_ttc_cents, i.due_date,
-                   COALESCE(c.client_name, c.name, i.client_name, 'M. Dupont') as client_name,
-                   c.phone as client_phone
-            FROM invoices i
-            LEFT JOIN clients c ON i.client_id = c.id
-            WHERE i.tenant_id = :t AND i.status != 'paid'
-            LIMIT 3
-        """), {"t": active_tenant}).mappings().all()
-
-        for inv in overdue_inv:
-            inv_num = inv["invoice_number"] or inv["number"] or "FAC-2026"
-            ttc = float(inv["total_ttc"] or (inv["amount_ttc_cents"] or 0) / 100.0)
-            fake_id = str(uuid.uuid4())
-            results.append({
-                "id": fake_id,
-                "invoice_id": str(inv["id"]),
-                "invoice_number": inv_num,
-                "client_name": inv["client_name"],
-                "client_phone": inv["client_phone"] or "0612345678",
-                "level": "R1",
-                "status": "pending",
-                "recipient_email": "client@example.com",
-                "total_ttc": ttc,
-                "amount_due": ttc,
-                "days_overdue": 18,
-                "suggested_action": f"Rappel amiable automatique - Facture {inv_num} ({ttc:.2f} €)",
-                "created_at": datetime.now().isoformat()
-            })
-
-    return results
-
-@router.post("/{reminder_id}/approve")
-def approve_reminder(
-    reminder_id: str,
-    tenant_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
-):
-    active_tenant = tenant_id or DEFAULT_TENANT_ID
-
-    rem = db.execute(text("SELECT * FROM reminders WHERE id = :id"), {"id": reminder_id}).mappings().first()
-    invoice = None
-    if rem:
-        invoice = db.execute(text("SELECT * FROM invoices WHERE id = :id"), {"id": rem["invoice_id"]}).mappings().first()
-    else:
-        invoice = db.execute(text("SELECT * FROM invoices WHERE tenant_id = :t LIMIT 1"), {"t": active_tenant}).mappings().first()
-
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Facture rattachée introuvable")
-
-    inv_dict = dict(invoice)
-    settings = get_tenant_company_info(db, active_tenant)
-
-    client = None
-    if invoice["client_id"]:
-        cl = db.execute(text("SELECT * FROM clients WHERE id = :cid"), {"cid": invoice["client_id"]}).mappings().first()
-        if cl:
-            client = dict(cl)
-
-    try:
-        pdf_bytes = generate_invoice_pdf(inv_dict, settings, client)
-    except Exception as e:
-        print(f"[PDF NOTICE] Génération standard PDF : {e}")
-        pdf_bytes = b"%PDF-1.4 dummy content"
-
-    target_email = (client.get("email") if client else None) or "client.btp@gmail.com"
-    client_name = inv_dict.get("client_name") or (client.get("name") if client else "Client")
-    inv_num = inv_dict.get("invoice_number") or inv_dict.get("number") or "FAC-2026"
-    amount_ttc = float(inv_dict.get("total_ttc") or (inv_dict.get("amount_ttc_cents", 0) / 100.0))
-    company_name = settings.get("company_name", "Notre Entreprise BTP")
-
-    legal_message = (
-        f"Bonjour {client_name},\n\n"
-        f"Sauf erreur de notre part, votre facture n° {inv_num} d'un montant de {amount_ttc:.2f} € TTC arrivée à échéance reste impayée.\n\n"
-        f"Conformément à l'Article L.441-10 du Code de commerce, tout retard de paiement donne lieu à une indemnité forfaitaire de 40 € pour frais de recouvrement ainsi qu'à des pénalités de retard au taux légal.\n"
-        f"Vous trouverez votre facture légale en pièce jointe.\n\n"
-        f"Merci de procéder au règlement par virement bancaire (IBAN : {settings.get('iban', 'FR76...')}).\n\n"
-        f"Cordialement,\n{company_name}"
-    )
-
-    send_reminder_email(
-        to_email=target_email,
-        client_name=client_name,
-        invoice_number=inv_num,
-        amount_ttc=amount_ttc,
-        pdf_bytes=pdf_bytes,
-        custom_message=legal_message
-    )
-
-    if rem:
-        db.execute(text("UPDATE reminders SET status = 'sent', sent_at = NOW() WHERE id = :id"), {"id": reminder_id})
-        db.commit()
+    level = 1
+    if days_overdue >= 30:
+        level = 3
+    elif days_overdue >= 15:
+        level = 2
 
     return {
-        "status": "success",
-        "message": f"Email de relance officielle envoyé avec succès à {target_email} avec la facture PDF jointe.",
-        "invoice_number": inv_num,
-        "amount_ttc": amount_ttc,
-        "sent_at": datetime.now().strftime("%d/%m/%Y à %H:%M")
+        "days_overdue": days_overdue,
+        "interest_amount": interest,
+        "fixed_indemnity": fixed,
+        "total_due_with_penalties": total,
+        "level": level
     }
 
-@router.post("/{reminder_id}/cancel")
-def cancel_reminder(reminder_id: str, db: Session = Depends(get_db)):
-    db.execute(text("UPDATE reminders SET status = 'cancelled' WHERE id = :id"), {"id": reminder_id})
-    db.commit()
-    return {"status": "success", "message": "Relance ignorée/annulée avec succès."}
+
+def generate_formal_notice_pdf(invoice_data: dict, company_data: dict, client_data: dict) -> bytes:
+    """
+    Génère la Lettre Officielle de Mise en Demeure de Payer (Art. L.441-10 C.Com)
+    """
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=40,
+        leftMargin=40,
+        topMargin=40,
+        bottomMargin=40
+    )
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "FormalTitle",
+        parent=styles["Heading1"],
+        fontSize=16,
+        leading=20,
+        textColor=colors.HexColor("#991b1b"), # Rouge sombre légal
+        alignment=1, # Centré
+        fontName="Helvetica-Bold"
+    )
+    bold_style = ParagraphStyle("Bold", parent=styles["Normal"], fontSize=10, leading=14, fontName="Helvetica-Bold")
+    normal_style = ParagraphStyle("NormalText", parent=styles["Normal"], fontSize=9.5, leading=14, textColor=colors.HexColor("#1e293b"))
+
+    story = []
+
+    # En-tête Expéditeur / Destinataire
+    comp_p = Paragraph(f"""
+        <b>{company_data.get('company_name', 'ArtisanFlow BTP')}</b><br/>
+        {company_data.get('address', 'Adresse entreprise')}<br/>
+        SIRET : {company_data.get('siret', 'Non renseigné')}<br/>
+        Tél : {company_data.get('phone', 'Non renseigné')}
+    """, normal_style)
+
+    client_p = Paragraph(f"""
+        <b>DESTINATAIRE :</b><br/>
+        <b>{client_data.get('name', 'Client')}</b><br/>
+        {client_data.get('address', 'Adresse du client')}<br/>
+        Email : {client_data.get('email', 'Non renseigné')}
+    """, normal_style)
+
+    header_table = Table([[comp_p, client_p]], colWidths=[260, 250])
+    header_table.setStyle(TableStyle([
+        ('VALIGN', (0,0), (-1,-1), 'TOP'),
+        ('LEFTPADDING', (1,0), (1,0), 20),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 20))
+
+    today_str = datetime.date.today().strftime("%d/%m/%Y")
+    story.append(Paragraph(f"<b>Fait le :</b> {today_str} — <b>Lettre recommandée avec accusé de réception</b>", normal_style))
+    story.append(Spacer(1, 15))
+
+    story.append(Paragraph("OBJET : MISE EN DEMEURE DE PAYER SOUS HUITAINE", title_style))
+    story.append(Paragraph("RÉFÉRENCE LÉGALE : Article L.441-10 du Code de commerce & Article 1344 du Code civil", ParagraphStyle("Sub", alignment=1, fontSize=8.5, textColor=colors.HexColor("#64748b"))))
+    story.append(Spacer(1, 15))
+
+    inv_num = invoice_data.get("invoice_number", "FAC-001")
+    total_ttc = float(invoice_data.get("total_ttc", 0))
+    days = int(invoice_data.get("days_overdue", 30))
+    penalties = calculate_overdue_penalties(total_ttc, days)
+
+    body_text = f"""
+    Madame, Monsieur,<br/><br/>
+    Sauf erreur ou omission de notre part, nous constatons que la facture n° <b>{inv_num}</b>, 
+    émise au titre des travaux réalisés pour votre compte et échue depuis <b>{days} jours</b>, demeure à ce jour impayée.<br/><br/>
+    Par la présente, nous vous mettons formellement en demeure de nous régler la somme principale due, 
+    majorée de plein droit des pénalités de retard légales et de l'indemnité forfaitaire de recouvrement (Article L.441-10 du Code de commerce).
+    """
+    story.append(Paragraph(body_text, normal_style))
+    story.append(Spacer(1, 15))
+
+    # Tableau du décompte
+    table_data = [
+        [Paragraph("<b>DÉSIGNATION DE LA CRÉANCE</b>", bold_style), Paragraph("<b>MONTANT</b>", bold_style)],
+        [Paragraph(f"Facture principale N° {inv_num}", normal_style), Paragraph(f"{total_ttc:.2f} € TTC", normal_style)],
+        [Paragraph(f"Pénalités de retard légales (taux légal x3 sur {days} jours)", normal_style), Paragraph(f"{penalties['interest_amount']:.2f} €", normal_style)],
+        [Paragraph("Indemnité forfaitaire légale pour frais de recouvrement (Art. D.441-5 C.Com)", normal_style), Paragraph(f"{penalties['fixed_indemnity']:.2f} €", normal_style)],
+        [Paragraph("<b>TOTAL EXIGIBLE EN PRINCIPAL ET PÉNALITÉS</b>", bold_style), Paragraph(f"<b>{penalties['total_due_with_penalties']:.2f} € TTC</b>", bold_style)],
+    ]
+
+    calc_table = Table(table_data, colWidths=[380, 130])
+    calc_table.setStyle(TableStyle([
+        ('BACKGROUND', (0,0), (-1,0), colors.HexColor("#f1f5f9")),
+        ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor("#cbd5e1")),
+        ('BACKGROUND', (0,-1), (-1,-1), colors.HexColor("#fef2f2")),
+        ('TEXTCOLOR', (0,-1), (-1,-1), colors.HexColor("#991b1b")),
+        ('PADDING', (0,0), (-1,-1), 6),
+        ('ALIGN', (1,0), (1,-1), 'RIGHT'),
+    ]))
+    story.append(calc_table)
+    story.append(Spacer(1, 20))
+
+    conclusion_text = """
+    À défaut de règlement intégral de la somme de <b>{} €</b> dans un délai de <b>huit (8) jours</b> à compter de la réception de la présente, 
+    nous transmettrons ce dossier sans autre préavis à notre service contentieux / commissaire de justice territorialement compétent afin d'engager 
+    une procédure d'injonction de payer devant le Tribunal compétent (frais de justice et dépens restant à votre charge exclusive).
+    <br/><br/>
+    Dans l'attente de votre prompt règlement,<br/><br/>
+    <b>La Direction / Service Recouvrement</b>
+    """.format(f"{penalties['total_due_with_penalties']:.2f}")
+    story.append(Paragraph(conclusion_text, normal_style))
+
+    doc.build(story)
+    return buffer.getvalue()
+
+
+@router.get("/pending")
+def get_pending_reminders(tenant_id: str, db: Session = Depends(get_db)):
+    """
+    Récupère la file d'attente des factures en retard avec calcul automatique des pénalités.
+    """
+    sql = text("""
+        SELECT i.id, i.invoice_number, i.total_ttc, i.status, i.issue_date, i.due_date,
+               CURRENT_DATE - i.due_date AS days_overdue,
+               c.name as client_name, c.email as client_email, c.phone as client_phone
+        FROM invoices i
+        LEFT JOIN clients c ON i.client_id = c.id
+        WHERE i.tenant_id = :t
+          AND i.status NOT IN ('paid', 'cancelled')
+          AND i.due_date < CURRENT_DATE
+        ORDER BY days_overdue DESC
+    """)
+    rows = db.execute(sql, {"t": tenant_id}).mappings().all()
+
+    items = []
+    total_unpaid = 0.0
+    total_penalties = 0.0
+
+    for r in rows:
+        amount = float(r["total_ttc"] or 0)
+        days = max(1, int(r["days_overdue"] or 1))
+        penalties = calculate_overdue_penalties(amount, days)
+
+        total_unpaid += amount
+        total_penalties += (penalties["interest_amount"] + penalties["fixed_indemnity"])
+
+        items.append({
+            "invoice_id": str(r["id"]),
+            "invoice_number": r["invoice_number"],
+            "client_name": r["client_name"] or "Client",
+            "client_email": r["client_email"] or "client@artisanflow.fr",
+            "client_phone": r["client_phone"] or "",
+            "total_ttc": amount,
+            "due_date": str(r["due_date"]),
+            "days_overdue": days,
+            "level": penalties["level"],
+            "interest_amount": penalties["interest_amount"],
+            "fixed_indemnity": penalties["fixed_indemnity"],
+            "total_with_penalties": penalties["total_due_with_penalties"]
+        })
+
+    return {
+        "count": len(items),
+        "total_principal_unpaid": round(total_unpaid, 2),
+        "total_penalties_applicable": round(total_penalties, 2),
+        "total_recoverable": round(total_unpaid + total_penalties, 2),
+        "items": items
+    }
+
+
+@router.get("/{invoice_id}/formal-notice-pdf")
+def download_formal_notice_pdf(invoice_id: str, db: Session = Depends(get_db)):
+    """
+    Télécharge la lettre de mise en demeure en PDF officiel.
+    """
+    inv = db.execute(text("""
+        SELECT i.*, CURRENT_DATE - i.due_date as days_overdue
+        FROM invoices i WHERE i.id = :id
+    """), {"id": invoice_id}).mappings().first()
+
+    if not inv:
+        raise HTTPException(status_code=404, detail="Facture introuvable")
+
+    client = db.execute(text("SELECT * FROM clients WHERE id = :id"), {"id": inv["client_id"]}).mappings().first() or {}
+    comp = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"), {"t": inv["tenant_id"]}).mappings().first() or {}
+
+    pdf_bytes = generate_formal_notice_pdf(dict(inv), dict(comp), dict(client))
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=Mise_En_Demeure_{inv['invoice_number']}.pdf"}
+    )
+
+
+@router.post("/send/{invoice_id}")
+def send_reminder_action(invoice_id: str, db: Session = Depends(get_db)):
+    """
+    Envoie l'email de relance adapté au niveau de retard (Niveau 1, 2 ou 3 avec LRAR PDF).
+    """
+    inv = db.execute(text("""
+        SELECT i.*, CURRENT_DATE - i.due_date as days_overdue
+        FROM invoices i WHERE i.id = :id
+    """), {"id": invoice_id}).mappings().first()
+
+    if not inv:
+        raise HTTPException(status_code=404, detail="Facture introuvable")
+
+    client = db.execute(text("SELECT * FROM clients WHERE id = :id"), {"id": inv["client_id"]}).mappings().first() or {}
+    comp = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"), {"t": inv["tenant_id"]}).mappings().first() or {}
+
+    amount = float(inv["total_ttc"] or 0)
+    days = max(1, int(inv.get("days_overdue") or 1))
+    pen = calculate_overdue_penalties(amount, days)
+
+    to_email = client.get("email") or "client@artisanflow.fr"
+    client_name = client.get("name") or "Madame, Monsieur"
+    inv_num = inv["invoice_number"]
+
+    attachments = []
+
+    if pen["level"] == 3:
+        # Niveau 3 : Mise en demeure avec PDF
+        title = f"🔴 MISE EN DEMEURE : Facture impayée #{inv_num}"
+        message = f"Malgré nos précédentes relances, la facture #{inv_num} échue depuis {days} jours reste impayée. Veuillez trouver ci-joint votre lettre officielle de mise en demeure de payer sous huitaine avant transmission à notre service contentieux."
+        pdf_bytes = generate_formal_notice_pdf(dict(inv), dict(comp), dict(client))
+        attachments.append({"filename": f"Mise_En_Demeure_{inv_num}.pdf", "content": pdf_bytes})
+    elif pen["level"] == 2:
+        # Niveau 2 : Relance ferme
+        title = f"🟠 Relance ferme : Facture #{inv_num} en retard ({days} jours)"
+        message = f"Nous constatons un retard de paiement de {days} jours sur votre facture #{inv_num}. Conformément à l'article L.441-10 du Code de commerce, des pénalités de retard et l'indemnité forfaitaire de 40 € sont désormais applicables."
+    else:
+        # Niveau 1 : Relance amiable
+        title = f"🔵 Rappel amiable : Facture #{inv_num}"
+        message = f"Sauf erreur de notre part, le règlement de la facture #{inv_num} (échue le {inv['due_date']}) ne nous est pas parvenu. Nous vous remercions de bien vouloir régulariser votre situation."
+
+    html = build_email_template(
+        title=title,
+        recipient_name=client_name,
+        main_message=message,
+        details={
+            "Facture N°": inv_num,
+            "Montant Principal": f"{amount:.2f} € TTC",
+            "Jours de dépassement": f"{days} jours",
+            "Pénalités applicables": f"{(pen['interest_amount'] + pen['fixed_indemnity']):.2f} €",
+            "Total réclamé": f"{pen['total_due_with_penalties']:.2f} € TTC"
+        },
+        company_name=comp.get("company_name", "ArtisanFlow BTP")
+    )
+
+    res = send_email_with_attachments(
+        to_email=to_email,
+        subject=title,
+        html_content=html,
+        attachments=attachments
+    )
+
+    return {
+        "success": True,
+        "level": pen["level"],
+        "days_overdue": days,
+        "recipient": to_email,
+        "penalties": pen,
+        "email_status": res
+    }
