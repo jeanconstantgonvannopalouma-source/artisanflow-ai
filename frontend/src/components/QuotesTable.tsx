@@ -5,7 +5,7 @@ import axios from "axios";
 import {
   FileText, CheckCircle, Clock, Share2, Copy, Download,
   ExternalLink, Sparkles, ShieldCheck, ChevronRight
-} from "lucide-react";
+, Mail, Send } from "lucide-react";
 
 interface QuoteItem {
   reference?: string;
@@ -36,6 +36,22 @@ const TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
 
 export default function QuotesTable({ tenantId = "1f6bab05-2753-49da-a452-1c4ee6ea9a88", refreshTrigger = 0, onConverted }: { tenantId?: string; refreshTrigger?: number; onConverted?: () => void } = {}) {
   const [quotes, setQuotes] = useState<Quote[]>([]);
+  
+  const [sendingQuoteId, setSendingQuoteId] = useState<string | null>(null);
+
+  const handleSendQuoteEmail = async (quoteId: string, quoteNum: string) => {
+    try {
+      setSendingQuoteId(quoteId);
+      const res = await axios.post(`${API_BASE}/emails/send-quote/${quoteId}`);
+      alert(`✉️ Devis ${quoteNum} envoyé avec succès par email !\nDestinataire: ${res.data?.recipient || 'Client'}`);
+    } catch (err: any) {
+      console.error("Erreur envoi devis email:", err);
+      alert(err.response?.data?.detail || "Erreur lors de l'envoi de l'email.");
+    } finally {
+      setSendingQuoteId(null);
+    }
+  };
+
   const [loading, setLoading] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 

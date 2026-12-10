@@ -1,5 +1,5 @@
 ﻿import React, { useState, useEffect } from 'react';
-import { FileText, Download, CheckCircle, Clock, AlertTriangle, Loader2, MessageCircle, Star, ShieldCheck } from 'lucide-react';
+import { FileText, Download, CheckCircle, Clock, AlertTriangle, Loader2, MessageCircle, Star, ShieldCheck , Mail, Send } from "lucide-react";
 import axios from 'axios';
 
 const TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
@@ -24,6 +24,22 @@ const getWhatsAppLink = (phone: string | undefined, text: string) => {
 
 export default function InvoicesTable({ tenantId = "1f6bab05-2753-49da-a452-1c4ee6ea9a88", refreshTrigger = 0, onPaid }: { tenantId?: string; refreshTrigger?: number; onPaid?: () => void } = {}) {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  
+  const [sendingInvId, setSendingInvId] = useState<string | null>(null);
+
+  const handleSendInvoiceEmail = async (invId: string, invNum: string) => {
+    try {
+      setSendingInvId(invId);
+      const res = await axios.post(`${API_BASE}/emails/send-deposit-receipt/${invId}`);
+      alert(`✉️ Facture ${invNum} envoyée avec succès par email !\nDestinataire: ${res.data?.recipient || 'Client'}`);
+    } catch (err: any) {
+      console.error("Erreur envoi facture email:", err);
+      alert(err.response?.data?.detail || "Erreur lors de l'envoi de l'email.");
+    } finally {
+      setSendingInvId(null);
+    }
+  };
+
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [cerfaLoadingId, setCerfaLoadingId] = useState<string | null>(null);

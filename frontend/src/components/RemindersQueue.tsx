@@ -1,54 +1,69 @@
-﻿"use client";
-import React, { useEffect, useState } from 'react';
-import { api } from '@/services/api';
-import { BellRing, XCircle, Send, MessageCircle, Clock, CheckCircle2, ChevronDown, ChevronUp } from 'lucide-react';
+"use client";
+
+import React, { useState, useEffect } from "react";
+import axios from "axios";
+import {
+  ShieldAlert,
+  AlertTriangle,
+  Send,
+  Download,
+  Clock,
+  Building2,
+  CheckCircle2,
+  RefreshCw,
+  Scale,
+  Sparkles
+} from "lucide-react";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const DEFAULT_TENANT = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
 
 interface ReminderItem {
-  id: string;
-  invoice_id?: string;
-  invoice_number?: string;
-  client_name?: string;
+  invoice_id: string;
+  invoice_number: string;
+  client_name: string;
+  client_email: string;
   client_phone?: string;
-  amount_due?: number;
-  total_ttc?: number;
-  days_overdue?: number;
-  level?: string;
-  status?: string;
-  content?: string;
-  body?: string;
-  message?: string;
-  subject?: string;
-  created_at?: string;
+  total_ttc: number;
+  due_date: string;
+  days_overdue: number;
+  level: number;
+  interest_amount: number;
+  fixed_indemnity: number;
+  total_with_penalties: number;
 }
 
-export function RemindersQueue({
-  tenantId,
-  refreshTrigger,
-  onUpdated,
-}: {
-  tenantId: string;
+interface RemindersData {
+  count: number;
+  total_principal_unpaid: number;
+  total_penalties_applicable: number;
+  total_recoverable: number;
+  items: ReminderItem[];
+}
+
+interface RemindersQueueProps {
+  tenantId?: string;
   refreshTrigger?: number;
   onUpdated?: () => void;
-}) {
-  const [reminders, setReminders] = useState<ReminderItem[]>([]);
+}
+
+export default function RemindersQueue({
+  tenantId = DEFAULT_TENANT,
+  refreshTrigger,
+  onUpdated
+}: RemindersQueueProps) {
+  const [data, setData] = useState<RemindersData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [processingId, setProcessingId] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const fetchReminders = async () => {
     try {
       setLoading(true);
-      const res = await api.get<ReminderItem[]>(`/reminders/?tenant_id=${tenantId}`);
-      const rawList = Array.isArray(res.data) ? res.data : (res.data as any)?.items || [];
-      // On garde les relances en attente de validation
-      const pendingList = rawList.filter((r: ReminderItem) => {
-        const s = (r.status || 'draft').toLowerCase();
-        return s === 'draft' || s === 'pending' || s === 'brouillon' || s === 'en_attente' || s === 'prepared';
-      });
-      setReminders(pendingList);
+      const res = await axios.get(`${API_BASE}/reminders/pending?tenant_id=${tenantId}`);
+      setData(res.data);
     } catch (err) {
       console.error("Erreur chargement relances:", err);
-      setReminders([]);
     } finally {
       setLoading(false);
     }
@@ -58,174 +73,193 @@ export function RemindersQueue({
     fetchReminders();
   }, [tenantId, refreshTrigger]);
 
-  const handleApprove = async (id: string) => {
+  const handleSendReminder = async (item: ReminderItem) => {
     try {
-      setProcessingId(id);
-      await api.post(`/reminders/${id}/approve`);
-      await fetchReminders();
+      setSendingId(item.invoice_id);
+      const res = await axios.post(`${API_BASE}/reminders/send/${item.invoice_id}`);
+      setSuccessMsg(`✉️ Relance Niveau ${item.level} envoyée à ${item.client_name} (${res.data?.recipient || item.client_email}) !`);
+      setTimeout(() => setSuccessMsg(null), 5000);
+      fetchReminders();
       onUpdated?.();
-    } catch (err) {
-      console.error("Erreur validation relance:", err);
-      alert("Erreur lors de l'envoi de la relance.");
+    } catch (err: any) {
+      console.error("Erreur envoi relance:", err);
+      alert(err.response?.data?.detail || "Erreur lors de l'envoi de la relance.");
     } finally {
-      setProcessingId(null);
+      setSendingId(null);
     }
-  };
-
-  const handleCancel = async (id: string) => {
-    try {
-      setProcessingId(id);
-      await api.post(`/reminders/${id}/cancel`);
-      await fetchReminders();
-      onUpdated?.();
-    } catch (err) {
-      console.error("Erreur annulation relance:", err);
-    } finally {
-      setProcessingId(null);
-    }
-  };
-
-  const getWhatsAppLink = (phone?: string, clientName?: string, invoiceNum?: string, amount?: number) => {
-    let cleanPhone = (phone || "").replace(/[^0-9]/g, "");
-    if (cleanPhone.startsWith("0")) cleanPhone = "33" + cleanPhone.substring(1);
-    const formattedAmount = (amount || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2 });
-    const text = `Bonjour ${clientName || ''},\n\nSauf erreur de notre part, la facture n° ${invoiceNum || ''} d'un montant de ${formattedAmount} € TTC reste en attente de règlement.\n\nPourriez-vous nous confirmer son traitement ?\n\nBien cordialement.`;
-    return cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 mb-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">
+    <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 backdrop-blur shadow-xl space-y-6">
+
+      {/* En-tête avec métriques globales */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-800 pb-5">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
-            <BellRing size={20} />
+          <div className="w-10 h-10 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-center justify-center text-rose-400">
+            <ShieldAlert className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900">Relances en Attente</h2>
-              <span className="px-2.5 py-0.5 text-xs font-bold bg-amber-100 text-amber-800 rounded-full border border-amber-200">
-                Human-in-the-Loop ({reminders.length})
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              Recouvrement & Relances d&apos;Impayés
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                Art. L.441-10 C.Com
               </span>
-            </div>
-            <p className="text-xs text-slate-500">
-              Vérifiez et validez avant expédition par email ou relancez directement par WhatsApp
+            </h2>
+            <p className="text-xs text-slate-400">
+              Application automatique des 40 € forfaitaires + intérêts journaliers (taux légal × 3)
             </p>
           </div>
         </div>
+
+        <button
+          onClick={fetchReminders}
+          disabled={loading}
+          className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium transition flex items-center gap-1.5 border border-slate-700"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+          Actualiser
+        </button>
       </div>
 
-      {/* Body */}
+      {/* Notification Toast */}
+      {successMsg && (
+        <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 text-xs font-medium flex items-center gap-2 animate-fadeIn">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      {/* Cartes Récapitulatives Trésorerie */}
+      {data && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5">
+            <span className="text-xs text-slate-400 block mb-1">Principal Impayé</span>
+            <span className="text-lg font-bold text-white">{data.total_principal_unpaid.toFixed(2)} € TTC</span>
+          </div>
+          <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5">
+            <span className="text-xs text-amber-400 flex items-center gap-1 mb-1">
+              <Scale className="w-3.5 h-3.5" /> Pénalités Légales
+            </span>
+            <span className="text-lg font-bold text-amber-400">+{data.total_penalties_applicable.toFixed(2)} €</span>
+          </div>
+          <div className="bg-gradient-to-br from-rose-950/30 to-slate-950/60 border border-rose-500/30 rounded-xl p-3.5">
+            <span className="text-xs text-rose-300 block mb-1">Total Exigible à Recouvrer</span>
+            <span className="text-lg font-black text-rose-400">{data.total_recoverable.toFixed(2)} € TTC</span>
+          </div>
+        </div>
+      )}
+
+      {/* Liste des Factures en retard */}
       {loading ? (
-        <div className="text-center py-8 text-slate-400 text-sm">Chargement des relances...</div>
-      ) : reminders.length === 0 ? (
-        <div className="text-center py-8 text-slate-400">
-          <CheckCircle2 size={36} className="mx-auto text-emerald-500 mb-2 opacity-80" />
-          <p className="font-semibold text-slate-700">Aucune relance en attente</p>
-          <p className="text-xs text-slate-400">Toutes les factures échues sont à jour ou déjà relancées.</p>
+        <div className="py-12 text-center text-slate-400 text-xs flex items-center justify-center gap-2">
+          <div className="w-4 h-4 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
+          Calcul des pénalités et analyse de la trésorerie...
+        </div>
+      ) : !data || data.items.length === 0 ? (
+        <div className="py-10 text-center bg-slate-950/40 rounded-xl border border-slate-800/80 space-y-2">
+          <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
+          <p className="text-sm font-semibold text-slate-200">Aucun retard de paiement constaté !</p>
+          <p className="text-xs text-slate-400">Toutes vos factures échues sont à jour de règlement.</p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {reminders.map((r) => {
-            const isProcessing = processingId === r.id;
-            const isExpanded = expandedId === r.id;
-            const amount = r.amount_due || r.total_ttc || 0;
-            const messageBody = r.content || r.message || r.body || "Facture arrivée à échéance. Un rappel courtois a été préparé.";
+        <div className="space-y-3">
+          {data.items.map((item) => {
+            const isLevel3 = item.level === 3;
+            const isLevel2 = item.level === 2;
+
+            const badgeBg = isLevel3
+              ? "bg-rose-500/10 text-rose-400 border-rose-500/30 animate-pulse"
+              : isLevel2
+              ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
+              : "bg-sky-500/10 text-sky-400 border-sky-500/30";
+
+            const badgeText = isLevel3
+              ? `🔴 Niveau 3 : Mise en Demeure (J+${item.days_overdue})`
+              : isLevel2
+              ? `🟠 Niveau 2 : Relance Ferme (J+${item.days_overdue})`
+              : `🔵 Niveau 1 : Rappel Amiable (J+${item.days_overdue})`;
 
             return (
               <div
-                key={r.id}
-                className="border border-slate-200 hover:border-amber-300 rounded-xl p-4 bg-slate-50/40 hover:bg-white transition-all shadow-xs"
+                key={item.invoice_id}
+                className={`p-4 rounded-xl border transition ${
+                  isLevel3
+                    ? "bg-rose-950/20 border-rose-500/40 hover:border-rose-500/60"
+                    : "bg-slate-950/50 border-slate-800 hover:border-slate-700"
+                } flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4`}
               >
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  {/* Info principale */}
-                  <div className="space-y-1.5 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-slate-900 text-sm">
-                        {r.client_name || "Client Particulier"}
-                      </span>
-                      <span className="text-xs font-mono font-medium text-slate-600 bg-slate-200/60 px-2 py-0.5 rounded">
-                        {r.invoice_number ? `Facture #${r.invoice_number}` : "Facture échue"}
-                      </span>
-                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                        {r.level || "R1"}
-                      </span>
-                      <span className="flex items-center gap-1 text-xs font-semibold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-100">
-                        <Clock size={12} />
-                        {r.days_overdue ? `+${r.days_overdue} j de retard` : "Échue"}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-slate-600 line-clamp-1">
-                      {r.subject || "Rappel : Facture en attente de règlement"}
-                    </p>
+                {/* Infos Facture & Client */}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-white text-sm">{item.invoice_number}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border ${badgeBg}`}>
+                      {badgeText}
+                    </span>
                   </div>
 
-                  {/* Montant & Actions */}
-                  <div className="flex items-center justify-between lg:justify-end gap-3 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-200">
-                    <div className="text-right mr-2">
-                      <div className="text-[10px] uppercase font-bold text-slate-400">À recouvrer</div>
-                      <div className="text-lg font-black text-slate-900">
-                        {amount.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} €
-                      </div>
-                    </div>
+                  <p className="text-xs text-slate-300 flex items-center gap-2">
+                    <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="font-medium text-white">{item.client_name}</span>
+                    <span className="text-slate-500">({item.client_email})</span>
+                  </p>
 
-                    {/* Bouton WhatsApp */}
-                    <a
-                      href={getWhatsAppLink(r.client_phone, r.client_name, r.invoice_number, amount)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-all shadow-xs flex items-center gap-1.5"
-                      title="Envoyer un WhatsApp"
-                    >
-                      <MessageCircle size={15} />
-                      <span className="hidden sm:inline">WhatsApp</span>
-                    </a>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> Échue le : {item.due_date}
+                    </span>
+                    <span>•</span>
+                    <span>Principal : <b className="text-slate-200">{item.total_ttc.toFixed(2)} €</b></span>
+                    <span>•</span>
+                    <span className="text-amber-400">Pénalités : +{(item.interest_amount + item.fixed_indemnity).toFixed(2)} €</span>
+                  </div>
+                </div>
 
-                    {/* Bouton Ignorer */}
+                {/* Montant Total Exigible & Actions */}
+                <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto border-t sm:border-t-0 pt-3 sm:pt-0 border-slate-800">
+                  <div className="text-left sm:text-right">
+                    <span className="text-xs text-slate-400 block">Total Exigible</span>
+                    <span className="text-base font-black text-rose-400">
+                      {item.total_with_penalties.toFixed(2)} € TTC
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {/* Bouton Télécharger LRAR PDF si Niveau 3 ou 2 */}
+                    {item.level >= 2 && (
+                      <a
+                        href={`${API_BASE}/reminders/${item.invoice_id}/formal-notice-pdf`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Télécharger la lettre officielle de mise en demeure (PDF)"
+                        className="p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium transition border border-slate-700 flex items-center gap-1"
+                      >
+                        <Download className="w-4 h-4 text-rose-400" />
+                        <span className="hidden md:inline">LRAR PDF</span>
+                      </a>
+                    )}
+
+                    {/* Bouton Relance Email */}
                     <button
-                      onClick={() => handleCancel(r.id)}
-                      disabled={isProcessing}
-                      className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/50 rounded-lg transition disabled:opacity-50 border border-slate-200"
-                      title="Ignorer cette relance"
+                      onClick={() => handleSendReminder(item)}
+                      disabled={sendingId === item.invoice_id}
+                      className={`py-2 px-3.5 rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-lg ${
+                        isLevel3
+                          ? "bg-rose-600 hover:bg-rose-500 text-white shadow-rose-900/40"
+                          : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/40"
+                      } disabled:opacity-50`}
                     >
-                      <XCircle size={16} />
-                    </button>
-
-                    {/* Bouton Approuver Email */}
-                    <button
-                      onClick={() => handleApprove(r.id)}
-                      disabled={isProcessing}
-                      className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-50"
-                    >
-                      <Send size={14} />
-                      <span>{isProcessing ? "Envoi..." : "Valider Email"}</span>
-                    </button>
-
-                    {/* Toggle voir texte */}
-                    <button
-                      onClick={() => setExpandedId(isExpanded ? null : r.id)}
-                      className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
-                      title="Voir le texte du message"
-                    >
-                      {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                      <Send className="w-3.5 h-3.5" />
+                      {sendingId === item.invoice_id ? "Envoi..." : isLevel3 ? "Mise en Demeure" : "Relancer"}
                     </button>
                   </div>
                 </div>
 
-                {/* Détail du texte IA dépliable */}
-                {isExpanded && (
-                  <div className="mt-3 pt-3 border-t border-slate-200/70 text-xs text-slate-700 bg-white p-3 rounded-lg border border-slate-100 font-mono whitespace-pre-wrap">
-                    {messageBody}
-                  </div>
-                )}
               </div>
             );
           })}
         </div>
       )}
+
     </div>
   );
 }
-
-export default RemindersQueue;

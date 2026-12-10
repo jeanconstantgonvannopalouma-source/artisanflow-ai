@@ -1,104 +1,205 @@
-﻿"use client";
+"use client";
 
-import React, { useState, useEffect, Suspense } from "react";
-import { useParams } from "next/navigation";
+import React, { useState, useEffect, useRef, Suspense } from "react";
+import { useParams, useRouter } from "next/navigation";
 import axios from "axios";
 import {
-  FileCheck2, ShieldCheck, CheckCircle2, Building2, MapPin,
-  Calendar, Phone, CreditCard, Sparkles, AlertCircle, ArrowDownCircle
+  FileText,
+  CheckCircle2,
+  AlertCircle,
+  CreditCard,
+  ShieldCheck,
+  Download,
+  Building2,
+  Calendar,
+  User,
+  ArrowRight,
+  Sparkles
 } from "lucide-react";
-import SignaturePad from "@/components/SignaturePad";
-import { API_BASE } from '@/services/api';
 
-interface QuotePublicData {
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+interface QuoteItem {
   id: string;
-  quote_number: string;
-  status: string;
-  issue_date?: string;
-  validity_date?: string;
-  client_name: string;
-  client_address: string;
-  client_phone?: string;
-  items: Array<{
-    title: string;
-    description?: string;
-    quantity: number;
-    unit: string;
-    unit_price_ht: number;
-    vat_rate: number;
-    total_ht: number;
-  }>;
-  total_ht: number;
-  total_tva: number;
-  total_ttc: number;
-  deposit_30_ttc: number;
-  signed_at?: string;
-  signer_name?: string;
-  signature_data?: string;
-  company: {
-    company_name: string;
-    trade: string;
-    siret: string;
-    decennial_insurance_name: string;
-    decennial_policy: string;
-    iban: string;
-    bic: string;
-  };
+  description: string;
+  quantity: number;
+  unit_price: number;
+  vat_rate: number;
+  total: number;
 }
 
-function PublicSignContent() {
+interface QuoteData {
+  id: string;
+  quote_number: string;
+  client_name?: string;
+  client_address?: string;
+  total_ht: number;
+  total_ttc: number;
+  status: string;
+  created_at?: string;
+  items: QuoteItem[];
+}
+
+function SignQuoteContent() {
   const params = useParams();
+  const router = useRouter();
   const quoteId = params?.id as string;
-  const [quote, setQuote] = useState<QuotePublicData | null>(null);
+
+  const [quote, setQuote] = useState<QuoteData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [signerName, setSignerName] = useState("");
-  const [signing, setSigning] = useState(false);
-  const [successSigned, setSuccessSigned] = useState(false);
 
-  const fetchQuote = async () => {
+  // État de signature
+  const [signerName, setSignerName] = useState("");
+  const [agreed, setAgreed] = useState(false);
+  const [isSigning, setIsSigning] = useState(false);
+  const [signedSuccess, setSignedSuccess] = useState(false);
+  const [depositInvoiceId, setDepositInvoiceId] = useState<string | null>(null);
+
+  // Paiement
+  const [paying, setPaying] = useState(false);
+
+  // Canvas pour signature manuscrite
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [hasDrawn, setHasDrawn] = useState(false);
+
+  useEffect(() => {
     if (!quoteId) return;
+    axios.get(`${API_BASE}/quotes/${quoteId}`)
+      .then((res) => {
+        setQuote(res.data);
+        if (res.data.status === "signed") {
+          setSignedSuccess(true);
+        }
+      })
+      .catch((err) => {
+        console.error("Erreur chargement devis:", err);
+        setError("Impossible de charger le devis. Lien expiré ou invalide.");
+      })
+      .finally(() => setLoading(false));
+  }, [quoteId]);
+
+  // Gestion du Canvas de signature
+  const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    setIsDrawing(true);
+    setHasDrawn(true);
+    const rect = canvas.getBoundingClientRect();
+    const x = "touches" in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
+    const y = "touches" in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
+
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  };
+
+  const draw = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    if (!isDrawing) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const x = "touches" in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
+    const y = "touches" in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
+
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#10b981"; // Emerald-500
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const stopDrawing = () => {
+    setIsDrawing(false);
+  };
+
+  const clearCanvas = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHasDrawn(false);
+  };
+
+  // Soumission de la signature
+  const handleSign = async () => {
+    if (!quote) return;
+    if (!signerName.trim()) {
+      alert("Veuillez renseigner votre nom complet.");
+      return;
+    }
+    if (!agreed) {
+      alert("Veuillez accepter les termes du devis.");
+      return;
+    }
+
     try {
-      setLoading(true);
-      const res = await axios.get(`${API_BASE}/quotes/${quoteId}/public`);
-      setQuote(res.data);
-      if (res.data.client_name) {
-        setSignerName(res.data.client_name);
+      setIsSigning(true);
+      const res = await axios.post(`${API_BASE}/quotes/${quote.id}/sign`, {
+        signer_name: signerName.trim()
+      });
+
+      setSignedSuccess(true);
+      if (res.data?.deposit_invoice?.id) {
+        setDepositInvoiceId(res.data.deposit_invoice.id);
       }
     } catch (err: any) {
-      setError("Devis introuvable, expiré ou lien invalide.");
+      console.error("Erreur signature:", err);
+      alert(err.response?.data?.detail || "Erreur lors de la signature électronique.");
     } finally {
-      setLoading(false);
+      setIsSigning(false);
     }
   };
 
-  useEffect(() => {
-    fetchQuote();
-  }, [quoteId]);
-
-  const handleSaveSignature = async (sigDataUrl: string) => {
-    if (!quoteId) return;
+  // Paiement de l'acompte (Stripe)
+  const handlePayDeposit = async () => {
+    if (!quote) return;
     try {
-      setSigning(true);
-      await axios.post(`${API_BASE}/quotes/${quoteId}/sign`, {
-        signature_data: sigDataUrl,
-        signer_name: signerName || quote?.client_name || "Client"
+      setPaying(true);
+
+      // Si pas encore d'ID d'acompte dans l'état, on récupère la facture d'acompte liée
+      let invId = depositInvoiceId;
+      if (!invId) {
+        const invRes = await axios.get(`${API_BASE}/invoices/?tenant_id=1f6bab05-2753-49da-a452-1c4ee6ea9a88`);
+        const found = (invRes.data || []).find((i: any) => i.quote_id === quote.id);
+        if (found) invId = found.id;
+      }
+
+      if (!invId) {
+        alert("Facture d'acompte introuvable pour ce devis.");
+        return;
+      }
+
+      const checkoutRes = await axios.post(`${API_BASE}/payments/create-checkout-session`, {
+        invoice_id: invId,
+        success_url: `${window.location.origin}/sign/success`,
+        cancel_url: window.location.href
       });
-      setSuccessSigned(true);
-      fetchQuote();
+
+      if (checkoutRes.data?.checkout_url) {
+        window.location.href = checkoutRes.data.checkout_url;
+      }
     } catch (err: any) {
-      alert("Erreur lors de la validation de la signature.");
+      console.error("Erreur Checkout Stripe:", err);
+      alert(err.response?.data?.detail || "Impossible de générer le lien de paiement sécurisé.");
     } finally {
-      setSigning(false);
+      setPaying(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="bg-white p-8 rounded-2xl shadow-md text-center max-w-sm w-full">
-          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-          <p className="text-slate-600 font-semibold text-sm">Chargement sécurisé du devis...</p>
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+        <div className="flex items-center gap-3">
+          <div className="w-6 h-6 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+          <span>Chargement sécurisé du devis...</span>
         </div>
       </div>
     );
@@ -106,196 +207,242 @@ function PublicSignContent() {
 
   if (error || !quote) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="bg-white p-8 rounded-2xl shadow-md text-center max-w-md w-full">
-          <AlertCircle className="w-12 h-12 text-rose-500 mx-auto mb-3" />
-          <h2 className="text-lg font-bold text-slate-900 mb-1">Document Introuvable</h2>
-          <p className="text-sm text-slate-500">{error || "Ce devis n'est plus accessible."}</p>
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-slate-900 border border-rose-500/30 rounded-2xl p-6 text-center">
+          <AlertCircle className="w-12 h-12 text-rose-400 mx-auto mb-4" />
+          <h2 className="text-xl font-bold mb-2">Devis indisponible</h2>
+          <p className="text-slate-400 text-sm mb-6">{error || "Devis introuvable."}</p>
+          <a href="/" className="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm transition">
+            Retour à l&apos;accueil
+          </a>
         </div>
       </div>
     );
   }
 
-  const isSigned = quote.status === "signed" || successSigned;
+  const depositAmountTtc = (quote.total_ttc * 0.30);
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-800 py-8 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-3xl mx-auto space-y-6">
-        <div className="bg-gradient-to-r from-blue-700 to-indigo-800 text-white rounded-2xl p-5 shadow-lg flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-white/10 rounded-xl">
-              <FileCheck2 className="w-6 h-6 text-white" />
+    <div className="min-h-screen bg-slate-950 text-slate-100 py-10 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-4xl mx-auto space-y-8">
+
+        {/* Header Document */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-slate-900/80 border border-slate-800 rounded-2xl p-6 backdrop-blur">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-400">
+              <FileText className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
-                Espace Validation Client Sécurisé
-              </span>
-              <h1 className="text-lg font-black tracking-tight">{quote.quote_number}</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold text-white">Devis #{quote.quote_number}</h1>
+                <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase ${
+                  signedSuccess || quote.status === "signed"
+                    ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
+                    : "bg-blue-500/10 text-blue-400 border border-blue-500/30"
+                }`}>
+                  {signedSuccess || quote.status === "signed" ? "Signé" : "En attente de signature"}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-1 flex items-center gap-2">
+                <Building2 className="w-3.5 h-3.5" /> Client : {quote.client_name || "Particulier / Professionnel"}
+              </p>
             </div>
           </div>
-          <div>
-            {isSigned ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500 text-white">
-                <CheckCircle2 className="w-4 h-4" /> Devis Signé
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-400 text-slate-950">
-                En attente de signature
-              </span>
-            )}
+
+          <div className="text-right sm:border-l sm:border-slate-800 sm:pl-6 w-full sm:w-auto flex sm:flex-col justify-between items-center sm:items-end">
+            <span className="text-xs text-slate-400">Total TTC</span>
+            <span className="text-2xl font-black text-white">{quote.total_ttc.toFixed(2)} €</span>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pb-6 border-b border-slate-200">
-            <div>
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Entreprise</div>
-              <div className="text-base font-black text-slate-900">{quote.company.company_name}</div>
-              <p className="text-xs text-blue-600 font-semibold">{quote.company.trade}</p>
-              <p className="text-xs text-slate-500 mt-1">SIRET : {quote.company.siret}</p>
-              {quote.company.decennial_insurance_name && (
-                <div className="mt-2 text-[11px] text-slate-500 flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>
-                    Décennale : {quote.company.decennial_insurance_name} ({quote.company.decennial_policy})
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="sm:text-right">
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Client Destinataire</div>
-              <div className="text-base font-bold text-slate-900">{quote.client_name}</div>
-              <p className="text-xs text-slate-500 mt-0.5">{quote.client_address}</p>
-              {quote.client_phone && <p className="text-xs text-slate-500">{quote.client_phone}</p>}
-              <div className="mt-2 text-[11px] text-slate-400">
-                Date d'émission : {quote.issue_date || "Aujourd'hui"}
-              </div>
-            </div>
+        {/* Détail des Prestations */}
+        <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+          <div className="p-5 border-b border-slate-800/80 flex justify-between items-center">
+            <h2 className="font-semibold text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-400" />
+              Prestations & Matériaux du Chantier
+            </h2>
+            <a
+              href={`${API_BASE}/quotes/${quote.id}/pdf`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1.5 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Télécharger PDF
+            </a>
           </div>
 
-          <div className="mt-6">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-              Détail des Travaux & Prestations
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-400 font-semibold">
-                    <th className="py-2.5">Description</th>
-                    <th className="py-2.5 text-center">Qté</th>
-                    <th className="py-2.5 text-right">P.U HT</th>
-                    <th className="py-2.5 text-center">TVA</th>
-                    <th className="py-2.5 text-right">Total HT</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {quote.items?.map((it, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50">
-                      <td className="py-3 pr-2 font-medium text-slate-800">
-                        <div>{it.title}</div>
-                        {it.description && <div className="text-[11px] text-slate-400 font-normal">{it.description}</div>}
-                      </td>
-                      <td className="py-3 text-center text-slate-600 font-medium">
-                        {it.quantity} {it.unit}
-                      </td>
-                      <td className="py-3 text-right text-slate-600 font-mono">
-                        {it.unit_price_ht?.toFixed(2)} €
-                      </td>
-                      <td className="py-3 text-center text-slate-500">{it.vat_rate}%</td>
-                      <td className="py-3 text-right font-bold text-slate-900 font-mono">
-                        {(it.total_ht || it.quantity * it.unit_price_ht)?.toFixed(2)} €
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="mt-6 pt-4 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-50 p-4 rounded-xl">
-            <div className="text-xs space-y-1">
-              <div className="text-slate-500">
-                Total HT : <strong className="text-slate-800 font-mono">{quote.total_ht.toFixed(2)} €</strong>
-              </div>
-              <div className="text-slate-500">
-                TVA : <strong className="text-slate-800 font-mono">{quote.total_tva.toFixed(2)} €</strong>
-              </div>
-            </div>
-            <div className="sm:text-right">
-              <div className="text-xs text-slate-500 uppercase font-semibold">Total TTC à Payer</div>
-              <div className="text-2xl font-black text-blue-700 font-mono">
-                {quote.total_ttc.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
-              </div>
-              <div className="text-xs font-semibold text-emerald-700 mt-0.5">
-                Acompte de 30% : <strong>{quote.deposit_30_ttc.toFixed(2)} € TTC</strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-8 pt-6 border-t-2 border-dashed border-slate-200">
-            {isSigned ? (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-6 text-center space-y-4">
-                <div className="w-12 h-12 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-7 h-7" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-emerald-900">Devis Validé & Signé avec Succès</h3>
-                  <p className="text-xs text-emerald-700 mt-1">
-                    Signé par <strong>{quote.signer_name || quote.client_name}</strong> le {quote.signed_at?.slice(0, 10) || "ce jour"}.
+          <div className="divide-y divide-slate-800/60">
+            {quote.items?.map((item, idx) => (
+              <div key={item.id || idx} className="p-4 sm:px-6 flex justify-between items-start gap-4 hover:bg-slate-800/30 transition">
+                <div className="space-y-1">
+                  <p className="font-medium text-slate-200 text-sm">{item.description}</p>
+                  <p className="text-xs text-slate-400">
+                    Qté : {item.quantity} × {item.unit_price.toFixed(2)} € HT (TVA {item.vat_rate}%)
                   </p>
                 </div>
-                {quote.signature_data && (
-                  <div className="bg-white p-3 rounded-xl border border-emerald-200 inline-block">
-                    <img src={quote.signature_data} alt="Signature client" className="h-20 object-contain mx-auto" />
-                  </div>
-                )}
-                {quote.company.iban && (
-                  <div className="bg-white p-4 rounded-xl border border-emerald-200 text-left text-xs text-slate-700 space-y-2 mt-4 max-w-md mx-auto">
-                    <div className="font-bold text-slate-900 flex items-center gap-1.5 text-sm">
-                      <CreditCard className="w-4 h-4 text-emerald-600" />
-                      Règlement de l'acompte de 30% ({quote.deposit_30_ttc.toFixed(2)} €)
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Vous pouvez effectuer le virement de l'acompte directement sur le compte professionnel de l'artisan :
-                    </p>
-                    <div className="bg-slate-50 p-2.5 rounded-lg font-mono text-[11px] select-all border border-slate-200">
-                      <div>IBAN : {quote.company.iban}</div>
-                      <div>BIC : {quote.company.bic}</div>
-                      <div className="text-slate-500 mt-1">Motif : Acompte {quote.quote_number}</div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-blue-600" />
-                  <h3 className="text-base font-bold text-slate-900">
-                    Signature Électronique (Bon pour Accord)
-                  </h3>
+                <div className="text-right font-mono font-medium text-slate-200 text-sm whitespace-nowrap">
+                  {item.total.toFixed(2)} € HT
                 </div>
-                <p className="text-xs text-slate-500">
-                  En signant ci-dessous, vous attestez de votre accord sur le descriptif des travaux, les conditions financières et l'exigibilité de l'acompte de 30%.
-                </p>
-                <SignaturePad
-                  signerName={signerName}
-                  onSignerNameChange={setSignerName}
-                  onSave={handleSaveSignature}
-                />
               </div>
-            )}
+            ))}
+          </div>
+
+          <div className="p-5 bg-slate-900/90 border-t border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+            <div className="text-xs text-slate-400 space-y-0.5">
+              <p>• Garantie Décennale Spinetta & Responsabilité Civile Professionnelle</p>
+              <p>• Acompte de 30% requis au démarrage des travaux</p>
+            </div>
+            <div className="text-right space-y-1 w-full sm:w-auto border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-800">
+              <div className="text-xs text-slate-400">Total HT : {quote.total_ht.toFixed(2)} €</div>
+              <div className="text-base font-bold text-emerald-400">Total Net TTC : {quote.total_ttc.toFixed(2)} €</div>
+            </div>
           </div>
         </div>
+
+        {/* Zone Signature / Acompte */}
+        {signedSuccess ? (
+          <div className="bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-500/30 rounded-2xl p-8 text-center space-y-6 shadow-2xl relative overflow-hidden">
+            <div className="w-16 h-16 bg-emerald-500/10 border border-emerald-500/30 rounded-full flex items-center justify-center mx-auto text-emerald-400">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+
+            <div className="max-w-md mx-auto space-y-2">
+              <h3 className="text-2xl font-bold text-white">Devis Signé Électroniquement</h3>
+              <p className="text-sm text-slate-300">
+                Merci ! Votre accord est enregistré avec horodatage certifié.
+              </p>
+            </div>
+
+            {/* Encadré Acompte 30% */}
+            <div className="max-w-lg mx-auto bg-slate-900/90 border border-slate-700 rounded-xl p-6 text-left space-y-4">
+              <div className="flex justify-between items-center">
+                <div>
+                  <span className="text-xs uppercase tracking-wider text-emerald-400 font-semibold">Étape suivante</span>
+                  <h4 className="text-lg font-bold text-white">Acompte de 30% au démarrage</h4>
+                </div>
+                <div className="text-right">
+                  <span className="text-xs text-slate-400 block">Montant à régler</span>
+                  <span className="text-xl font-black text-emerald-400">{depositAmountTtc.toFixed(2)} € TTC</span>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Conformément aux conditions générales du devis, le versement de l&apos;acompte de 30% déclenche la réservation des matériaux et la planification de votre chantier.
+              </p>
+
+              <button
+                onClick={handlePayDeposit}
+                disabled={paying}
+                className="w-full py-4 px-6 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl transition shadow-lg shadow-emerald-900/40 flex items-center justify-center gap-3 text-base disabled:opacity-50"
+              >
+                <CreditCard className="w-5 h-5" />
+                {paying ? "Connexion sécurisée à Stripe..." : `Payer l'acompte (${depositAmountTtc.toFixed(2)} €)`}
+                <ArrowRight className="w-4 h-4 ml-1" />
+              </button>
+
+              <div className="flex items-center justify-center gap-2 text-xs text-slate-400 pt-1">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                Paiement 100% sécurisé via Stripe (Carte Bancaire / Apple Pay)
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xl">
+            <h3 className="text-lg font-bold text-white flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-emerald-400" />
+              Signature Électronique Certifiée
+            </h3>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
+                  Nom et Prénom du Signataire *
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Jean Dupont"
+                  value={signerName}
+                  onChange={(e) => setSignerName(e.target.value)}
+                  className="w-full px-4 py-3 bg-slate-800/80 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 text-sm"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between items-center mb-2">
+                  <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                    Signature Manuscrite (Doigt ou Souris)
+                  </label>
+                  {hasDrawn && (
+                    <button
+                      onClick={clearCanvas}
+                      className="text-xs text-slate-400 hover:text-rose-400 transition"
+                    >
+                      Effacer
+                    </button>
+                  )}
+                </div>
+                <div className="border border-slate-700 bg-slate-950 rounded-xl overflow-hidden cursor-crosshair">
+                  <canvas
+                    ref={canvasRef}
+                    width={700}
+                    height={160}
+                    className="w-full h-40 touch-none"
+                    onMouseDown={startDrawing}
+                    onMouseMove={draw}
+                    onMouseUp={stopDrawing}
+                    onMouseLeave={stopDrawing}
+                    onTouchStart={startDrawing}
+                    onTouchMove={draw}
+                    onTouchEnd={stopDrawing}
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-start gap-3 cursor-pointer pt-2">
+                <input
+                  type="checkbox"
+                  checked={agreed}
+                  onChange={(e) => setAgreed(e.target.checked)}
+                  className="mt-1 w-4 h-4 rounded border-slate-700 bg-slate-800 text-emerald-500 focus:ring-emerald-500"
+                />
+                <span className="text-xs text-slate-300 leading-relaxed">
+                  Je déclare avoir pris connaissance et accepter sans réserve le devis ci-dessus, les conditions générales d&apos;intervention ainsi que le versement de l&apos;acompte de 30% ({depositAmountTtc.toFixed(2)} € TTC).
+                </span>
+              </label>
+
+              <button
+                onClick={handleSign}
+                disabled={isSigning || !agreed || !signerName.trim()}
+                className="w-full py-4 px-6 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold rounded-xl transition shadow-lg shadow-emerald-900/30 flex items-center justify-center gap-2 text-base"
+              >
+                <CheckCircle2 className="w-5 h-5" />
+                {isSigning ? "Validation de la signature..." : "Signer et Valider le Devis"}
+              </button>
+            </div>
+          </div>
+        )}
+
       </div>
     </div>
   );
 }
 
-export default function PublicSignPage() {
+
+
+
+export default function SignQuotePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">Chargement...</div>}>
-      <PublicSignContent />
+    <Suspense fallback={
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+        <div className="flex items-center gap-3">
+          <div className="w-6 h-6 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+          <span>Chargement sécurisé du devis...</span>
+        </div>
+      </div>
+    }>
+      <SignQuoteContent />
     </Suspense>
   );
 }
