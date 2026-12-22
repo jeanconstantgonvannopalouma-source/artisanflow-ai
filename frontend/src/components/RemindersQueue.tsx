@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useEffect } from "react";
 import axios from "axios";
@@ -15,7 +15,7 @@ import {
   Sparkles
 } from "lucide-react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+import { API_BASE } from "@/services/api";
 const DEFAULT_TENANT = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
 
 interface ReminderItem {
@@ -263,3 +263,4 @@ export default function RemindersQueue({
     </div>
   );
 }
+

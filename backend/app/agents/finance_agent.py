@@ -1,5 +1,4 @@
-﻿@'
-from sqlalchemy.orm import Session
+﻿from sqlalchemy.orm import Session
 from app.models import Invoice, Quote, Client
 from datetime import datetime, timedelta
 import uuid
@@ -54,4 +53,27 @@ def finance_agent(state: dict, db: Session):
     state["finance_status"] = "success"
     state["document_id"] = new_doc.id
     return state
-'@ | Out-File -FilePath "backend/app/agents/finance_agent.py" -Encoding utf8
+
+def run_finance_agent(state: dict) -> dict:
+    """
+    Adaptateur entre LangGraph et finance_agent.
+
+    Utilise la session SQLAlchemy deja presente
+    dans l'etat du pipeline.
+    """
+
+    db = state.get("db")
+
+    if db is None:
+        raise ValueError(
+            "Session SQLAlchemy absente de l'etat du pipeline."
+        )
+
+    result = finance_agent(state, db)
+
+    if not isinstance(result, dict):
+        raise TypeError(
+            "finance_agent doit retourner un dictionnaire."
+        )
+
+    return result

@@ -1,16 +1,26 @@
-﻿from fastapi import APIRouter, Depends, Response, Query
-from sqlalchemy.orm import Session
-from sqlalchemy import text
+﻿"""
+ArtisanFlow AI - Routeur Comptabilité & Export FEC DGFiP (Accounting)
+Génération du Fichier des Écritures Comptables (FEC) légal (Art. A.47 A-1 LPF),
+journal des ventes PCG (Comptes 411000, 706000, 445710/11/12) et récapitulatif de TVA ventilée.
+Sécurisé multi-tenant avec validation de jeton JWT Supabase.
+"""
+
 from typing import Optional
 from datetime import datetime
-from app.database import get_db
+from fastapi import APIRouter, Depends, Response, Query, status
+from sqlalchemy.orm import Session
+from sqlalchemy import text
 
-router = APIRouter(prefix="/accounting", tags=["Accounting & FEC"])
+from app.database import get_db
+from app.core.auth import get_current_tenant_id
+
+router = APIRouter(prefix="/accounting", tags=["Comptabilité & FEC"])
+
 
 @router.get("/export-fec")
 def export_fec_official(
-    tenant_id: Optional[str] = Query(None),
     year: Optional[int] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     """
@@ -19,13 +29,12 @@ def export_fec_official(
     Format : Fichier texte tabulé (\t) en encodage UTF-8 sans BOM.
     Nom : {SIREN}FEC{YYYYMMDD}.txt
     """
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
     target_year = year or datetime.now().year
 
     # Récupérer les infos de l'entreprise pour le SIREN
     company = db.execute(
         text("SELECT siret, company_name, trade FROM company_settings WHERE tenant_id = :t LIMIT 1"),
-        {"t": active_tenant}
+        {"t": tenant_id}
     ).mappings().first()
 
     raw_siret = (company["siret"] if company and company["siret"] else "").replace(" ", "").replace(".", "")
@@ -42,7 +51,7 @@ def export_fec_official(
         WHERE i.tenant_id = :t
         ORDER BY i.issue_date ASC, i.created_at ASC
     """)
-    invoices = db.execute(invoices_sql, {"t": active_tenant}).mappings().all()
+    invoices = db.execute(invoices_sql, {"t": tenant_id}).mappings().all()
 
     # En-tête des 18 champs normalisés de la DGFiP (séparateur TABULATION \t)
     fec_headers = [
@@ -138,17 +147,16 @@ def export_fec_official(
         headers={"Content-Disposition": f"attachment; filename={fec_filename}"}
     )
 
+
 @router.get("/export-csv")
 def export_csv(
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     """Export du journal des ventes au format CSV standard pour Excel / Logiciels de compta."""
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
-    
     company = db.execute(
         text("SELECT company_name, trade FROM company_settings WHERE tenant_id = :t LIMIT 1"),
-        {"t": active_tenant}
+        {"t": tenant_id}
     ).mappings().first()
     trade_name = company["trade"] if company and company["trade"] else "BTP & Renovation"
 
@@ -159,7 +167,7 @@ def export_csv(
         WHERE i.tenant_id = :t
         ORDER BY i.issue_date DESC, i.created_at DESC
     """)
-    invoices = db.execute(invoices_sql, {"t": active_tenant}).mappings().all()
+    invoices = db.execute(invoices_sql, {"t": tenant_id}).mappings().all()
 
     lines = [
         "Code Journal;Date Ecriture;N° Facture;N° Compte General;Compte Tiers;Libelle de l'Ecriture;Debit (EUR);Credit (EUR);Taux TVA (%)"
@@ -197,18 +205,19 @@ def export_csv(
         headers={"Content-Disposition": "attachment; filename=journal_ventes_pcg.csv"}
     )
 
+
 @router.get("/vat-summary")
 def get_vat_summary(
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+    """Récapitulatif de TVA collectée ventilée par taux (20%, 10%, 5.5%)."""
     invoices_sql = text("""
         SELECT total_ht, total_tva, total_ttc, vat_rate, amount_ht_cents, vat_amount_cents, amount_ttc_cents, status
         FROM invoices
         WHERE tenant_id = :t
     """)
-    rows = db.execute(invoices_sql, {"t": active_tenant}).mappings().all()
+    rows = db.execute(invoices_sql, {"t": tenant_id}).mappings().all()
 
     total_ht = 0.0
     total_tva = 0.0
@@ -227,13 +236,13 @@ def get_vat_summary(
         tva = float(r["total_tva"]) if r["total_tva"] else (float(r["vat_amount_cents"] or 0) / 100.0)
         ttc = float(r["total_ttc"]) if r["total_ttc"] else (float(r["amount_ttc_cents"] or 0) / 100.0)
         rate = float(r["vat_rate"] or 10.0)
-        status = str(r["status"] or "pending").lower()
+        status_val = str(r["status"] or "pending").lower()
 
         total_ht += ht
         total_tva += tva
         total_ttc += ttc
 
-        if status in ["paid", "payee", "payé"]:
+        if status_val in ["paid", "payee", "payé"]:
             total_paid_ttc += ttc
         else:
             total_pending_ttc += ttc

@@ -1,419 +1,371 @@
 ﻿import os
 import json
 import uuid
-from decimal import Decimal
-from datetime import datetime, date
-from typing import List, Optional, Any, Dict
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, Body
-from pydantic import BaseModel, Field
+from datetime import datetime, timezone
+from typing import List, Optional, Any
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from app.database import get_db
-from app.services.pdf_generator import PDFGenerator
+from app.services.pdf_generator import generate_quote_pdf
 
-router = APIRouter(prefix="/quotes", tags=["Devis"])
+router = APIRouter(prefix="/quotes", tags=["quotes"])
 
-DEFAULT_TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
-
-class QuoteItemSchema(BaseModel):
-    reference: Optional[str] = "DIVERS"
-    title: str = "Prestation"
+class QuoteItem(BaseModel):
+    reference: Optional[str] = ""
+    title: str
     description: Optional[str] = ""
     quantity: float = 1.0
-    unit: Optional[str] = "u"
-    unit_price_ht: float = 0.0
+    unit: str = "u"
+    unit_price_ht: float
     cost_ht: Optional[float] = 0.0
     vat_rate: float = 10.0
-    total_ht: Optional[float] = 0.0
+    total_ht: float
 
-class QuoteCreateRequest(BaseModel):
-    client_name: Optional[str] = "Client Particulier"
+class CreateQuoteRequest(BaseModel):
     client_id: Optional[str] = None
-    client_address: Optional[str] = None
-    client_email: Optional[str] = None
-    client_phone: Optional[str] = None
-    notes: Optional[str] = None
-    items: List[QuoteItemSchema]
+    client_name: str = "Client Particulier"
+    client_phone: Optional[str] = ""
+    client_email: Optional[str] = ""
+    address: Optional[str] = ""
+    items: List[QuoteItem] = []
+    total_ht: Optional[float] = None
+    total_tva: Optional[float] = None
+    total_ttc: Optional[float] = None
 
-class SignRequest(BaseModel):
-    signature_data: Optional[str] = None
-    signer_name: Optional[str] = None
+class SignQuoteRequest(BaseModel):
+    client_signature: Optional[str] = None
+    signed_name: Optional[str] = None
 
 @router.get("/")
-def list_quotes(tenant_id: Optional[str] = Query(None), db: Session = Depends(get_db)):
-    try:
-        tid = tenant_id or DEFAULT_TENANT_ID
-        query = text("""
-            SELECT
-                id,
-                tenant_id,
-                client_id,
-                COALESCE(quote_number, number, 'DEV-2026-000') as quote_number,
-                COALESCE(client_name, 'Client Particulier') as client_name,
-                COALESCE(total_ht, CAST(amount_ht_cents AS numeric) / 100.0, 0) as total_ht,
-                COALESCE(total_tva, CAST(vat_amount_cents AS numeric) / 100.0, 0) as total_tva,
-                COALESCE(total_ttc, CAST(amount_ttc_cents AS numeric) / 100.0, 0) as total_ttc,
-                status,
-                items,
-                issue_date,
-                validity_date,
-                created_at,
-                signed_at,
-                signer_name,
-                signature_data
-            FROM quotes
-            WHERE tenant_id = :tenant_id
-            ORDER BY created_at DESC
-        """)
-        results = db.execute(query, {"tenant_id": tid}).mappings().all()
-        quotes_list = []
-        for r in results:
-            d = dict(r)
-            d["id"] = str(d["id"])
-            d["tenant_id"] = str(d["tenant_id"])
-            if d.get("client_id"):
-                d["client_id"] = str(d["client_id"])
-            if d.get("issue_date") and isinstance(d["issue_date"], (date, datetime)):
-                d["issue_date"] = str(d["issue_date"])
-            if d.get("validity_date") and isinstance(d["validity_date"], (date, datetime)):
-                d["validity_date"] = str(d["validity_date"])
-            if d.get("created_at") and isinstance(d["created_at"], (date, datetime)):
-                d["created_at"] = d["created_at"].isoformat()
-            if d.get("signed_at") and isinstance(d["signed_at"], (date, datetime)):
-                d["signed_at"] = d["signed_at"].isoformat()
-            quotes_list.append(d)
-        return quotes_list
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.get("/{quote_id}/public")
-def get_public_quote(quote_id: str, db: Session = Depends(get_db)):
-    """Consultation publique d'un devis pour signature client à distance."""
-    quote = db.execute(text("SELECT * FROM quotes WHERE id = :id"), {"id": quote_id}).mappings().first()
-    if not quote:
-        raise HTTPException(status_code=404, detail="Devis introuvable ou expiré")
-
-    tid = quote["tenant_id"]
-    company = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"), {"t": tid}).mappings().first()
-
-    client = None
-    if quote["client_id"]:
-        client = db.execute(text("SELECT * FROM clients WHERE id = :c LIMIT 1"), {"c": quote["client_id"]}).mappings().first()
-
-    raw_items = quote["items"]
-    if isinstance(raw_items, str):
-        try:
-            parsed_items = json.loads(raw_items)
-        except Exception:
-            parsed_items = []
-    else:
-        parsed_items = raw_items or []
-
-    total_ht = float(quote["total_ht"]) if quote["total_ht"] else (float(quote["amount_ht_cents"] or 0) / 100.0)
-    total_tva = float(quote["total_tva"]) if quote["total_tva"] else (float(quote["vat_amount_cents"] or 0) / 100.0)
-    total_ttc = float(quote["total_ttc"]) if quote["total_ttc"] else (float(quote["amount_ttc_cents"] or 0) / 100.0)
-    deposit_30_ttc = round(total_ttc * 0.30, 2)
-
-    return {
-        "id": str(quote["id"]),
-        "quote_number": quote["quote_number"] or quote["number"] or "DEV-2026",
-        "status": quote["status"] or "draft",
-        "issue_date": str(quote["issue_date"]) if quote["issue_date"] else None,
-        "validity_date": str(quote["validity_date"]) if quote["validity_date"] else None,
-        "client_name": quote["client_name"] or (client["name"] if client else "Client Particulier"),
-        "client_address": (client["address"] if client else None) or "Sur site",
-        "client_phone": client["phone"] if client else "",
-        "items": parsed_items,
-        "total_ht": round(total_ht, 2),
-        "total_tva": round(total_tva, 2),
-        "total_ttc": round(total_ttc, 2),
-        "deposit_30_ttc": deposit_30_ttc,
-        "signed_at": quote["signed_at"].isoformat() if quote["signed_at"] else None,
-        "signer_name": quote["signer_name"],
-        "signature_data": quote["signature_data"],
-        "company": {
-            "company_name": company["company_name"] if company else "Artisan BTP",
-            "trade": company["trade"] if company else "Plomberie & Chauffage",
-            "siret": company["siret"] if company else "SIRET en cours",
-            "decennial_insurance_name": company["decennial_insurance_name"] if company else "AXA Assurances",
-            "decennial_policy": company["decennial_policy"] if company else "Police Décennale N° 87452109/FR",
-            "iban": company["iban"] if company else "",
-            "bic": company["bic"] if company else ""
-        }
-    }
+def get_quotes(
+    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    db: Session = Depends(get_db)
+):
+    query = text("""
+        SELECT id, tenant_id, client_id, client_name, quote_number, 
+               total_ht, total_tva, total_ttc, status, signed_at, items, created_at
+        FROM quotes 
+        WHERE tenant_id = :tenant_id 
+        ORDER BY created_at DESC
+    """)
+    rows = db.execute(query, {"tenant_id": tenant_id}).mappings().all()
+    results = []
+    for r in rows:
+        d = dict(r)
+        d["id"] = str(d["id"])
+        d["tenant_id"] = str(d["tenant_id"])
+        if d.get("client_id"):
+            d["client_id"] = str(d["client_id"])
+        if d.get("created_at"):
+            d["created_at"] = str(d["created_at"])
+        if d.get("signed_at"):
+            d["signed_at"] = str(d["signed_at"])
+        if isinstance(d.get("items"), str):
+            try:
+                d["items"] = json.loads(d["items"])
+            except Exception:
+                d["items"] = []
+        elif d.get("items") is None:
+            d["items"] = []
+        results.append(d)
+    return results
 
 @router.post("/")
-def create_quote(payload: QuoteCreateRequest, tenant_id: Optional[str] = Query(None), db: Session = Depends(get_db)):
-    try:
-        tid = tenant_id or DEFAULT_TENANT_ID
-        client_id = payload.client_id
-        client_name = payload.client_name.strip() if payload.client_name else "Client Particulier"
+def create_quote(
+    payload: CreateQuoteRequest,
+    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    db: Session = Depends(get_db)
+):
+    calc_ht = sum(float(it.quantity) * float(it.unit_price_ht) for it in payload.items)
+    calc_tva = sum(float(it.quantity) * float(it.unit_price_ht) * (float(it.vat_rate) / 100.0) for it in payload.items)
+    calc_ttc = calc_ht + calc_tva
 
-        if not client_id:
-            find_client = db.execute(text("""
-                SELECT id FROM clients
-                WHERE tenant_id = :tenant_id AND LOWER(name) = LOWER(:name)
-                LIMIT 1
-            """), {"tenant_id": tid, "name": client_name}).mappings().first()
+    tot_ht = payload.total_ht if payload.total_ht is not None else round(calc_ht, 2)
+    tot_tva = payload.total_tva if payload.total_tva is not None else round(calc_tva, 2)
+    tot_ttc = payload.total_ttc if payload.total_ttc is not None else round(calc_ttc, 2)
 
-            if find_client:
-                client_id = str(find_client["id"])
-            else:
-                new_client_id = str(uuid.uuid4())
-                db.execute(text("""
-                    INSERT INTO clients (id, tenant_id, name, address, email, phone)
-                    VALUES (:id, :tenant_id, :name, :address, :email, :phone)
-                """), {
-                    "id": new_client_id,
-                    "tenant_id": tid,
-                    "name": client_name,
-                    "address": payload.client_address or "Adresse non renseignée",
-                    "email": payload.client_email or "",
-                    "phone": payload.client_phone or ""
-                })
-                client_id = new_client_id
+    year = datetime.now().year
+    cnt_query = text("""
+        SELECT COUNT(*) FROM quotes 
+        WHERE tenant_id = :tenant_id AND quote_number LIKE :pattern
+    """)
+    cnt = db.execute(cnt_query, {"tenant_id": tenant_id, "pattern": f"DEV-{year}-%"}).scalar() or 0
+    quote_number = f"DEV-{year}-{(cnt + 1):03d}"
 
-        cnt_row = db.execute(text("""
-            SELECT COUNT(*) as count FROM quotes WHERE tenant_id = :tenant_id
-        """), {"tenant_id": tid}).mappings().first()
-        idx = (cnt_row["count"] if cnt_row else 0) + 1
-        quote_number = f"DEV-2026-{idx:03d}"
+    items_list = [it.model_dump() for it in payload.items]
+    items_json = json.dumps(items_list, ensure_ascii=False)
 
-        total_ht = 0.0
-        total_tva = 0.0
-        items_data = []
+    # Requête propre sans ::jsonb pour compatibilité universelle PostgreSQL
+    insert_query = text("""
+        INSERT INTO quotes (tenant_id, client_id, client_name, quote_number, total_ht, total_tva, total_ttc, status, items)
+        VALUES (:tenant_id, :client_id, :client_name, :quote_number, :total_ht, :total_tva, :total_ttc, 'draft', :items)
+        RETURNING id
+    """)
 
-        for item in payload.items:
-            line_ht = round(item.quantity * item.unit_price_ht, 2)
-            line_tva = round(line_ht * (item.vat_rate / 100.0), 2)
-            total_ht += line_ht
-            total_tva += line_tva
-            items_data.append({
-                "reference": item.reference,
-                "title": item.title,
-                "description": item.description,
-                "quantity": item.quantity,
-                "unit": item.unit,
-                "unit_price_ht": item.unit_price_ht,
-                "cost_ht": item.cost_ht,
-                "vat_rate": item.vat_rate,
-                "total_ht": line_ht
-            })
+    res = db.execute(insert_query, {
+        "tenant_id": tenant_id,
+        "client_id": payload.client_id,
+        "client_name": payload.client_name or "Client Particulier",
+        "quote_number": quote_number,
+        "total_ht": tot_ht,
+        "total_tva": tot_tva,
+        "total_ttc": tot_ttc,
+        "items": items_json
+    }).fetchone()
 
-        total_ht = round(total_ht, 2)
-        total_tva = round(total_tva, 2)
-        total_ttc = round(total_ht + total_tva, 2)
-        amount_ht_cents = int(round(total_ht * 100))
-        vat_amount_cents = int(round(total_tva * 100))
-        amount_ttc_cents = int(round(total_ttc * 100))
-        vat_rate_avg = round((total_tva / total_ht * 100), 2) if total_ht > 0 else 10.0
-        items_json = json.dumps(items_data)
+    db.commit()
 
-        insert_query = text("""
-            INSERT INTO quotes (
-                tenant_id, client_id, client_name, quote_number, number,
-                total_ht, total_tva, total_ttc,
-                amount_ht_cents, vat_rate, vat_amount_cents, amount_ttc_cents,
-                status, items, issue_date, validity_date
-            )
-            VALUES (
-                :tenant_id, :client_id, :client_name, :quote_number, :quote_number,
-                :total_ht, :total_tva, :total_ttc,
-                :amount_ht_cents, :vat_rate_avg, :vat_amount_cents, :amount_ttc_cents,
-                'draft', :items, CURRENT_DATE, CURRENT_DATE + INTERVAL '30 days'
-            )
-            RETURNING id
-        """)
-
-        res = db.execute(insert_query, {
-            "tenant_id": tid,
-            "client_id": client_id,
-            "client_name": client_name,
-            "quote_number": quote_number,
-            "total_ht": total_ht,
-            "total_tva": total_tva,
-            "total_ttc": total_ttc,
-            "amount_ht_cents": amount_ht_cents,
-            "vat_rate_avg": vat_rate_avg,
-            "vat_amount_cents": vat_amount_cents,
-            "amount_ttc_cents": amount_ttc_cents,
-            "items": items_json
-        })
-        new_id = res.scalar()
-        db.commit()
-
-        return {
-            "id": str(new_id),
-            "quote_number": quote_number,
-            "client_name": client_name,
-            "total_ht": total_ht,
-            "total_tva": total_tva,
-            "total_ttc": total_ttc,
-            "status": "draft",
-            "items": items_data
-        }
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+    return {
+        "status": "success",
+        "id": str(res[0]),
+        "quote_number": quote_number,
+        "total_ht": tot_ht,
+        "total_ttc": tot_ttc,
+        "message": f"Devis {quote_number} créé avec succès !"
+    }
 
 @router.post("/{quote_id}/sign")
 def sign_quote(
     quote_id: str,
-    payload: Optional[SignRequest] = Body(default=None),
-    tenant_id: Optional[str] = Query(None),
+    payload: SignQuoteRequest,
+    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
     db: Session = Depends(get_db)
 ):
-    try:
-        quote = db.execute(text("SELECT * FROM quotes WHERE id = :id"), {"id": quote_id}).mappings().first()
-        if not quote:
-            raise HTTPException(status_code=404, detail="Devis non trouvé")
+    now = datetime.now(timezone.utc)
+    query = text("""
+        UPDATE quotes 
+        SET status = 'signed', signed_at = :now
+        WHERE id = :quote_id AND tenant_id = :tenant_id
+        RETURNING id, quote_number
+    """)
+    res = db.execute(query, {
+        "now": now,
+        "quote_id": quote_id,
+        "tenant_id": tenant_id
+    }).fetchone()
+    if not res:
+        raise HTTPException(status_code=404, detail="Devis non trouvé")
+    db.commit()
+    return {"status": "success", "message": f"Devis {res[1]} signé électroniquement avec succès !"}
 
-        tid = quote["tenant_id"] or tenant_id or DEFAULT_TENANT_ID
-        sig_data = payload.signature_data if payload else None
-        signer = (payload.signer_name if payload and payload.signer_name else None) or quote["client_name"] or "Client"
+@router.post("/{quote_id}/generate-deposit")
+def generate_deposit_invoice(
+    quote_id: str,
+    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    db: Session = Depends(get_db)
+):
+    q_row = db.execute(text("""
+        SELECT id, client_id, client_name, quote_number, total_ht, total_tva, total_ttc, items
+        FROM quotes WHERE id = :quote_id AND tenant_id = :tenant_id
+    """), {"quote_id": quote_id, "tenant_id": tenant_id}).mappings().first()
 
-        # 1. Résolution garantie du client_id
-        client_id = quote.get("client_id")
-        if not client_id:
-            find_client = db.execute(text("SELECT id FROM clients WHERE tenant_id = :t LIMIT 1"), {"t": tid}).mappings().first()
-            if find_client:
-                client_id = find_client["id"]
-            else:
-                new_cid = str(uuid.uuid4())
-                db.execute(text("""
-                    INSERT INTO clients (id, tenant_id, name, address)
-                    VALUES (:id, :t, :name, 'Sur site')
-                """), {"id": new_cid, "t": tid, "name": quote.get("client_name") or "Client Particulier"})
-                client_id = new_cid
-            db.execute(text("UPDATE quotes SET client_id = :cid WHERE id = :id"), {"cid": client_id, "id": quote_id})
+    if not q_row:
+        raise HTTPException(status_code=404, detail="Devis non trouvé")
 
-        # 2. Mettre à jour le devis en signé
-        db.execute(text("""
-            UPDATE quotes
-            SET status = 'signed',
-                signed_at = NOW(),
-                signer_name = :signer,
-                signature_data = :sig,
-                updated_at = NOW()
-            WHERE id = :id
-        """), {"id": quote_id, "signer": signer, "sig": sig_data})
+    dep_ht = round(float(q_row["total_ht"]) * 0.30, 2)
+    dep_tva = round(float(q_row["total_tva"]) * 0.30, 2)
+    dep_ttc = round(dep_ht + dep_tva, 2)
+    year = datetime.now().year
+    
+    cnt = db.execute(text("""
+        SELECT COUNT(*) FROM invoices WHERE tenant_id = :tenant_id AND number LIKE :pat
+    """), {"tenant_id": tenant_id, "pat": f"FAC-AC30-{year}-%"}).scalar() or 0
+    inv_num = f"FAC-AC30-{year}-{(cnt + 1):03d}"
 
-        # 3. Création automatique de la facture d'acompte de 30% si pas déjà créée
-        deposit_info = None
-        existing_deposit = db.execute(
-            text("SELECT id, invoice_number FROM invoices WHERE quote_id = :qid AND invoice_number LIKE 'FAC-AC30-%' LIMIT 1"),
-            {"qid": quote_id}
-        ).mappings().first()
+    deposit_items = [{
+        "title": f"Facture d'acompte de 30% selon devis {q_row['quote_number']}",
+        "description": "Acompte de démarrage des travaux (30%)",
+        "quantity": 1,
+        "unit": "forfait",
+        "unit_price_ht": dep_ht,
+        "vat_rate": 10.0,
+        "total_ht": dep_ht
+    }]
 
-        if not existing_deposit:
-            total_ttc = float(quote["total_ttc"]) if quote["total_ttc"] else (float(quote["amount_ttc_cents"] or 0) / 100.0)
-            total_ht = float(quote["total_ht"]) if quote["total_ht"] else (float(quote["amount_ht_cents"] or 0) / 100.0)
-            
-            deposit_ttc = round(total_ttc * 0.30, 2)
-            deposit_ht = round(total_ht * 0.30, 2)
-            deposit_tva = round(deposit_ttc - deposit_ht, 2)
+    insert_query = text("""
+        INSERT INTO invoices (
+            tenant_id, client_id, client_name, number, invoice_number, 
+            total_ht, total_tva, total_ttc, 
+            amount_ht_cents, amount_ttc_cents, vat_amount_cents, amount_due_cents, amount_paid_cents,
+            vat_rate, status, items
+        ) VALUES (
+            :tenant_id, :client_id, :client_name, :number, :number,
+            :total_ht, :total_tva, :total_ttc,
+            :ht_cents, :ttc_cents, :tva_cents, :due_cents, 0,
+            10.0, 'draft', :items
+        ) RETURNING id
+    """)
 
-            cnt_inv = db.execute(text("SELECT COUNT(*) as count FROM invoices WHERE tenant_id = :t"), {"t": str(tid)}).mappings().first()
-            inv_idx = (cnt_inv["count"] if cnt_inv else 0) + 1
-            inv_num = f"FAC-AC30-{inv_idx:03d}"
+    res = db.execute(insert_query, {
+        "tenant_id": tenant_id,
+        "client_id": q_row["client_id"],
+        "client_name": q_row["client_name"],
+        "number": inv_num,
+        "total_ht": dep_ht,
+        "total_tva": dep_tva,
+        "total_ttc": dep_ttc,
+        "ht_cents": int(dep_ht * 100),
+        "ttc_cents": int(dep_ttc * 100),
+        "tva_cents": int(dep_tva * 100),
+        "due_cents": int(dep_ttc * 100),
+        "items": json.dumps(deposit_items, ensure_ascii=False)
+    }).fetchone()
 
-            deposit_items = [{
-                "reference": "ACOMPTE-30",
-                "title": f"Acompte de 30% sur devis validé {quote['quote_number'] or quote['number']}",
-                "description": "Exigible à la signature pour réservation du planning et approvisionnement",
-                "quantity": 1,
-                "unit": "forfait",
-                "unit_price_ht": deposit_ht,
-                "vat_rate": 10.0,
-                "total_ht": deposit_ht
-            }]
+    db.commit()
+    return {
+        "status": "success",
+        "invoice_id": str(res[0]),
+        "invoice_number": inv_num,
+        "total_ttc": dep_ttc,
+        "message": f"Facture d'acompte 30% {inv_num} générée avec succès"
+    }
 
-            inv_res = db.execute(text("""
-                INSERT INTO invoices (
-                    tenant_id, client_id, quote_id, invoice_number,
-                    total_ht, total_tva, total_ttc,
-                    amount_ht_cents, vat_amount_cents, amount_ttc_cents,
-                    status, items, issue_date, due_date
-                )
-                VALUES (
-                    :tenant_id, :client_id, :quote_id, :invoice_number,
-                    :total_ht, :total_tva, :total_ttc,
-                    :ht_c, :tva_c, :ttc_c,
-                    'issued', :items, CURRENT_DATE, CURRENT_DATE + INTERVAL '10 days'
-                )
-                RETURNING id
-            """), {
-                "tenant_id": str(tid),
-                "client_id": client_id,
-                "quote_id": quote_id,
-                "invoice_number": inv_num,
-                "total_ht": deposit_ht,
-                "total_tva": deposit_tva,
-                "total_ttc": deposit_ttc,
-                "ht_c": int(round(deposit_ht * 100)),
-                "tva_c": int(round(deposit_tva * 100)),
-                "ttc_c": int(round(deposit_ttc * 100)),
-                "items": json.dumps(deposit_items)
-            })
-            new_inv_id = inv_res.scalar()
+@router.post("/{quote_id}/convert-to-invoice")
+def convert_quote_to_invoice(
+    quote_id: str,
+    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    db: Session = Depends(get_db)
+):
+    q_row = db.execute(text("""
+        SELECT id, client_id, client_name, quote_number, total_ht, total_tva, total_ttc, items
+        FROM quotes WHERE id = :quote_id AND tenant_id = :tenant_id
+    """), {"quote_id": quote_id, "tenant_id": tenant_id}).mappings().first()
 
-            # Lier l'acompte au devis
-            db.execute(text("UPDATE quotes SET deposit_invoice_id = :inv_id WHERE id = :id"), {"inv_id": new_inv_id, "id": quote_id})
-            deposit_info = {
-                "invoice_id": str(new_inv_id),
-                "invoice_number": inv_num,
-                "deposit_ttc": deposit_ttc
-            }
-        else:
-            deposit_info = {
-                "invoice_id": str(existing_deposit["id"]),
-                "invoice_number": existing_deposit["invoice_number"]
-            }
+    if not q_row:
+        raise HTTPException(status_code=404, detail="Devis non trouvé")
 
-        db.commit()
+    year = datetime.now().year
+    cnt = db.execute(text("""
+        SELECT COUNT(*) FROM invoices WHERE tenant_id = :tenant_id AND number LIKE :pat
+    """), {"tenant_id": tenant_id, "pat": f"FAC-{year}-%"}).scalar() or 0
+    inv_num = f"FAC-{year}-{(cnt + 1):03d}"
 
-        return {
-            "status": "success",
-            "message": "Devis signé avec succès (Bon pour Accord) !",
-            "quote_id": quote_id,
-            "quote_status": "signed",
-            "signer_name": signer,
-            "deposit_invoice": deposit_info,
-            "signed_at": datetime.utcnow().isoformat()
-        }
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+    tot_ht = float(q_row["total_ht"])
+    tot_tva = float(q_row["total_tva"])
+    tot_ttc = float(q_row["total_ttc"])
+
+    items_json = q_row["items"]
+    if not isinstance(items_json, str):
+        items_json = json.dumps(items_json or [], ensure_ascii=False)
+
+    insert_query = text("""
+        INSERT INTO invoices (
+            tenant_id, client_id, client_name, number, invoice_number, 
+            total_ht, total_tva, total_ttc, 
+            amount_ht_cents, amount_ttc_cents, vat_amount_cents, amount_due_cents, amount_paid_cents,
+            vat_rate, status, items
+        ) VALUES (
+            :tenant_id, :client_id, :client_name, :number, :number,
+            :total_ht, :total_tva, :total_ttc,
+            :ht_cents, :ttc_cents, :tva_cents, :due_cents, 0,
+            10.0, 'sent', :items
+        ) RETURNING id
+    """)
+
+    res = db.execute(insert_query, {
+        "tenant_id": tenant_id,
+        "client_id": q_row["client_id"],
+        "client_name": q_row["client_name"],
+        "number": inv_num,
+        "total_ht": tot_ht,
+        "total_tva": tot_tva,
+        "total_ttc": tot_ttc,
+        "ht_cents": int(tot_ht * 100),
+        "ttc_cents": int(tot_ttc * 100),
+        "tva_cents": int(tot_tva * 100),
+        "due_cents": int(tot_ttc * 100),
+        "items": items_json
+    }).fetchone()
+
+    db.execute(text("""
+        UPDATE quotes SET status = 'invoiced' WHERE id = :quote_id
+    """), {"quote_id": quote_id})
+
+    db.commit()
+    return {
+        "status": "success",
+        "invoice_id": str(res[0]),
+        "invoice_number": inv_num,
+        "total_ttc": tot_ttc,
+        "message": f"Devis converti en Facture de solde {inv_num}"
+    }
 
 @router.get("/{quote_id}/pdf")
-def download_quote_pdf(
+def get_quote_pdf(
     quote_id: str,
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
     db: Session = Depends(get_db)
 ):
-    try:
-        quote = db.execute(text("SELECT * FROM quotes WHERE id = :id"), {"id": quote_id}).mappings().first()
-        if not quote:
-            raise HTTPException(status_code=404, detail="Devis non trouvé")
+    q_row = db.execute(text("""
+        SELECT id, tenant_id, client_id, client_name, quote_number, 
+               total_ht, total_tva, total_ttc, status, signed_at, items, created_at
+        FROM quotes 
+        WHERE id = :quote_id AND tenant_id = :tenant_id
+    """), {"quote_id": quote_id, "tenant_id": tenant_id}).mappings().first()
 
-        tid = quote.get("tenant_id") or tenant_id or DEFAULT_TENANT_ID
-        company = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :tenant_id LIMIT 1"), {"tenant_id": str(tid)}).mappings().first()
+    if not q_row:
+        raise HTTPException(status_code=404, detail="Devis non trouvé")
 
-        client = None
-        if quote.get("client_id"):
-            client = db.execute(text("SELECT * FROM clients WHERE id = :client_id LIMIT 1"), {"client_id": quote.get("client_id")}).mappings().first()
+    quote_dict = dict(q_row)
+    if isinstance(quote_dict.get("items"), str):
+        try:
+            quote_dict["items"] = json.loads(quote_dict["items"])
+        except Exception:
+            quote_dict["items"] = []
 
-        generator = PDFGenerator()
-        pdf_bytes = generator.generate_quote_pdf(dict(quote), dict(company) if company else {}, dict(client) if client else {})
+    sett = db.execute(text("""
+        SELECT company_name, trade_type, siret, vat_number, address, phone, email, 
+               insurance_name, insurance_policy, google_review_url
+        FROM company_settings WHERE tenant_id = :tenant_id
+    """), {"tenant_id": tenant_id}).mappings().first()
+    settings_dict = dict(sett) if sett else {}
 
-        return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={"Content-Disposition": f"attachment; filename=Devis_{quote.get('quote_number', 'DEV')}.pdf"}
-        )
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    client_info = {}
+    if quote_dict.get("client_id"):
+        c_row = db.execute(text("""
+            SELECT address, phone, email FROM clients WHERE id = :cid
+        """), {"cid": quote_dict["client_id"]}).mappings().first()
+        if c_row:
+            client_info = dict(c_row)
+
+    pdf_bytes = generate_quote_pdf(quote_dict, settings_dict, client_info)
+
+    filename = f"Devis_{quote_dict['quote_number']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
+
+
+
+@router.get("/{quote_id}")
+def get_single_quote(
+    quote_id: str,
+    db: Session = Depends(get_db)
+):
+    q_row = db.execute(text("""
+        SELECT id, tenant_id, client_id, client_name, quote_number,
+               total_ht, total_tva, total_ttc, status, signed_at, items, created_at
+        FROM quotes
+        WHERE id = :quote_id
+    """), {"quote_id": quote_id}).mappings().first()
+    
+    if not q_row:
+        raise HTTPException(status_code=404, detail="Devis non trouvé")
+        
+    d = dict(q_row)
+    d["id"] = str(d["id"])
+    d["tenant_id"] = str(d["tenant_id"])
+    if d.get("client_id"):
+        d["client_id"] = str(d["client_id"])
+    if d.get("created_at"):
+        d["created_at"] = str(d["created_at"])
+    if isinstance(d.get("items"), str):
+        try:
+            d["items"] = json.loads(d["items"])
+        except Exception:
+            d["items"] = []
+    return d

@@ -1,176 +1,138 @@
 ﻿import re
-import unicodedata
-from typing import List, Dict, Any, Optional
-
-def normalize_text(text: str) -> str:
-    """Supprime les accents, met en minuscule et standardise les tirets."""
-    if not text:
-        return ""
-    nfkd = unicodedata.normalize('NFKD', text)
-    ascii_text = nfkd.encode('ASCII', 'ignore').decode('utf-8').lower()
-    return re.sub(r"[\s\-_']+", " ", ascii_text).strip()
+from typing import List, Dict, Any
 
 class CEOAgent:
-    """
-    Agent BTP avec Bouclier Anti-Hallucination Strict :
-    - Zéro invention : ne crée que ce qui est explicitement mentionné.
-    - Matching intelligent du catalogue avec normalisation d'accents.
-    - Rejet immédiat si aucune prestation exploitable.
-    """
+    """Agent orchestrateur intelligent BTP avec tolerance phonetique et fautes de frappe"""
 
-    BTP_KEYWORDS = {
-        "remplacement", "remplacer", "pose", "poser", "installation", "installer",
-        "chauffe eau", "chauffeeau", "chauffe", "ballon", "cumulus", "fuite", "joint", "robinet",
-        "mitigeur", "radiateur", "chaudiere", "pompe", "evier", "wc", "tuyau",
-        "cuivre", "per", "multicouche", "devis", "heure", "heures", "mo", "main",
-        "carrelage", "baignoire", "douche", "bac", "sani", "sanibroyeur", "placo",
-        "peinture", "electricite", "tableau", "disjoncteur", "gaine", "evacuation",
-        "securite", "siphon", "chasse", "flotteur", "debouchage", "entretien"
-    }
-
-    # Termes métier spécifiques pour matching direct du catalogue
-    MATERIAL_CONCEPTS = [
-        {"terms": ["chauffe eau", "chauffeeau", "ballon", "cumulus"], "ref_prefix": "CH-ATL"},
-        {"terms": ["groupe securite", "groupe de securite", "securite"], "ref_prefix": "CH-GRP"},
-        {"terms": ["mitigeur", "robinet", "robinetterie"], "ref_prefix": "SAN-ROB"},
-        {"terms": ["chasse d eau", "chasse eau", "flotteur", "geberit"], "ref_prefix": "SAN-MEC"},
-        {"terms": ["chaudiere gaz", "chaudiere condensation", "entretien chaudiere"], "ref_prefix": "CH-ENT"},
-        {"terms": ["camera thermique", "recherche fuite"], "ref_prefix": "DEP-DIAG"},
-        {"terms": ["debouchage", "furet", "haute pression"], "ref_prefix": "DEP-DEB"},
-    ]
-
-    def analyze_field_notes(
-        self,
-        text_input: str,
-        catalog_items: Optional[List[Dict[str, Any]]] = None,
-        company_settings: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
-        if not text_input or len(text_input.strip().split()) < 3:
-            return {
-                "error": "Aucune parole ou consigne exploitable détectée. Veuillez préciser les travaux à chiffrer.",
-                "items": [],
-                "client_name": None
-            }
+    def analyze_field_notes(self, text_input: str, catalog_items: List[Dict[str, Any]] = None, company_info: Any = None, **kwargs) -> Dict[str, Any]:
+        if not text_input or len(text_input.strip()) < 3:
+            return {"error": "Texte trop court"}
 
         clean_text = text_input.strip()
-        norm_text = normalize_text(clean_text)
-        settings = company_settings or {}
-        artisan_hourly_rate = float(settings.get("hourly_rate_ht") or 65.0)
+        lower = clean_text.lower()
 
-        # 1. Vérification Anti-Bruit
-        has_context = any(kw in norm_text for kw in self.BTP_KEYWORDS)
-        if not has_context:
-            return {
-                "error": "Le texte détecté ne contient aucune mention de travaux ou matériel BTP.",
-                "transcribed_text": clean_text,
-                "items": []
-            }
-
-        # 2. Extraction du Client
+        # 1. Extraction intelligente du nom de client
         client_name = "Client Particulier"
-        client_match = re.search(
-            r"(?:chez|client|madame|monsieur|m\.|mme|pour)\s+([A-ZÀ-ÿa-z]+(?:\s+[A-ZÀ-ÿa-z]+)?)",
-            clean_text,
-            re.IGNORECASE
-        )
+        client_match = re.search(r"(?:chez|client|madame|monsieur|m\.|mme|pour|de)\s+([a-zA-Z\u00C0-\u00FF]+(?:\s+[a-zA-Z\u00C0-\u00FF]+)?)", clean_text, re.IGNORECASE)
         if client_match:
             cand = client_match.group(1).strip()
-            norm_cand = normalize_text(cand)
-            if not any(w in norm_cand for w in ["remplac", "faire", "tout", "chauffe", "pose", "fuite", "trois", "deux"]):
+            # Ignorer les mots d'action comme "remplacer", "faire", "tout"
+            if not any(w in cand.lower() for w in ["remplac", "faire", "tout", "tous", "chauffe", "chauf", "au", "le", "la"]):
                 client_name = cand.title()
 
-        # 3. Extraction Téléphone & Adresse
-        client_phone = ""
-        phone_match = re.search(r"(?:0|\+33\s?)[1-9](?:[\s.-]?[0-9]{2}){4}", clean_text)
-        if phone_match:
-            client_phone = phone_match.group(0).strip()
-
+        # 2. Extraction d'adresse
         address = ""
-        address_match = re.search(
-            r"(?:au|à|rue|avenue|boulevard|allée|impasse|chemin)\s+([0-9]{1,4}\s+(?:rue|avenue|bd|boulevard|allée|impasse|chemin)?\s*[A-ZÀ-ÿa-z'\-]+(?:\s+[A-ZÀ-ÿa-z'\-]+)*(?:\s+[0-9]{5})?(?:\s+[A-ZÀ-ÿa-z]+)?)",
-            clean_text,
-            re.IGNORECASE
-        )
+        address_match = re.search(r"(?:au|Ã |rue|avenue|boulevard|allee|impasse|chemin)\s+([0-9]{1,4}\s+(?:rue|avenue|bd|allee|impasse)?\s*[A-Z\u00C0-\u00FFa-z'\-]+(?:\s+[A-Z\u00C0-\u00FFa-z'\-]+)?)", clean_text, re.IGNORECASE)
         if address_match:
             address = address_match.group(0).strip()
 
+        # 3. Mappage tolerant aux fautes avec le Catalogue
         detected_items = []
-
-        # 4. Détection stricte de la Main d'Œuvre
-        h_match = re.search(r"([0-9]+(?:[\.,][0-9]+)?)\s*(?:h|heures?|heure)\s*(?:de\s+main(?:\s+d['’]oe?uvre)?)?", norm_text)
-        has_mo_keyword = any(w in norm_text for w in ["main d oeuvre", "temps de pose", "mo a", "heures de pose"])
-        if h_match or has_mo_keyword:
-            hours = float(h_match.group(1).replace(",", ".")) if h_match else 2.0
-            oral_mo_match = re.search(r"(?:main\s*d\s*oeuvre|mo|pose)\s*(?:a|pour|de)?\s*([0-9]+(?:[\.,][0-9]{2})?)\s*(?:€|euros?)", norm_text)
-            unit_price = float(oral_mo_match.group(1).replace(",", ".")) if oral_mo_match else artisan_hourly_rate
-            cost_ht = round(unit_price * 0.35, 2)
-            detected_items.append({
-                "reference": "MO-QUALIF",
-                "title": "Main d'œuvre qualifiée & Pose",
-                "description": f"Intervention de {hours:g} heure(s) au tarif horaire de {unit_price:.2f} € HT",
-                "unit": "h",
-                "quantity": hours,
-                "unit_price_ht": unit_price,
-                "cost_ht": cost_ht,
-                "vat_rate": 10.0,
-                "line_total_ht": round(hours * unit_price, 2)
-            })
-
-        # 5. Mappage intelligent du Catalogue
         if catalog_items:
             for item in catalog_items:
-                ref = item.get("reference", "")
-                title_norm = normalize_text(item.get("title", ""))
-
-                # Ignorer la ligne générique de MO du catalogue si on a déjà extrait la MO
-                if "main d oeuvre" in title_norm and any(it["reference"] == "MO-QUALIF" for it in detected_items):
-                    continue
-
+                t_lower = item.get("title", "").lower()
                 matched = False
-                # Vérification via les concepts métiers
-                for concept in self.MATERIAL_CONCEPTS:
-                    if any(term in norm_text for term in concept["terms"]):
-                        if ref.startswith(concept["ref_prefix"]) or any(t in title_norm for t in concept["terms"]):
-                            matched = True
-                            break
+                qty = 1.0
 
-                # Correspondance textuelle directe
-                if not matched:
-                    words = [w for w in title_norm.split() if len(w) >= 4 and w not in ["remplacement", "forfait", "pose", "installation"]]
-                    if words and all(w in norm_text for w in words):
+                # Detection Chauffe-eau / Ballon (avec fautes: chauf eau, chaufe, atlantic, cumulus, steatite...)
+                if any(w in t_lower for w in ["chauffe-eau", "ballon"]):
+                    if any(w in lower for w in ["chauf eau", "chaufe eau", "chauffe-eau", "chauffe eau", "ballon", "cumulus", "atlantic", "steatite"]):
+                        matched = True
+
+                # Detection Groupe de securite
+                elif "groupe de securite" in t_lower:
+                    if any(w in lower for w in ["groupe de securite", "groupe securite", "groupe", "siphon"]):
+                        matched = True
+
+                # Detection Electricite / Circuit / Tableau
+                elif any(w in t_lower for w in ["electrique", "tableau", "circuit"]):
+                    if any(w in lower for w in ["electric", "electrique", "circuit", "tableau", "disjoncteur"]):
+                        matched = True
+
+                # Detection Main d'Å“uvre
+                elif any(w in t_lower for w in ["main d'Å“uvre", "main d'oeuvre", "pose"]):
+                    if any(w in lower for w in ["main d'oeuvre", "main d'Å“uvre", "heure", "h de", "pose"]):
+                        matched = True
+                        # Detection de la quantite d'heures (ex: 3 H, 2 heures, etc.)
+                        h_match = re.search(r"([0-9]+)\s*(?:h|heures?)\s*(?:de\s+main)?", lower)
+                        if h_match:
+                            try:
+                                qty = float(h_match.group(1))
+                            except Exception:
+                                qty = 1.0
+
+                # Detection Recherche de fuite
+                elif "fuite" in t_lower:
+                    if any(w in lower for w in ["fuite", "camera", "infrarouge", "degat"]):
+                        matched = True
+
+                # Detection Robinetterie / Mitigeur
+                elif any(w in t_lower for w in ["robinet", "mitigeur"]):
+                    if any(w in lower for w in ["robinet", "mitigeur", "grohe", "evier", "lavabo"]):
+                        matched = True
+
+                # Detection Debouchage
+                elif "debouchage" in t_lower:
+                    if any(w in lower for w in ["debouchage", "debouchage", "furet", "engorg"]):
                         matched = True
 
                 if matched:
-                    # Éviter les doublons
-                    if not any(it["reference"] == ref for it in detected_items):
-                        pu = float(item.get("unit_price_ht", 0.0) or item.get("price_ht", 0.0))
-                        cost = float(item.get("cost_ht", 0.0))
-                        vat = float(item.get("vat_rate", 10.0))
-                        detected_items.append({
-                            "reference": ref or "ART",
-                            "title": item["title"],
-                            "description": item.get("description", ""),
-                            "unit": item.get("unit", "u"),
-                            "quantity": 1.0,
-                            "unit_price_ht": pu,
-                            "cost_ht": cost,
-                            "vat_rate": vat,
-                            "line_total_ht": pu
-                        })
+                    unit_p = float(item.get("price_ht", 0.0))
+                    cost_p = float(item.get("cost_ht", 0.0))
+                    vat = float(item.get("vat_rate", 10.0))
+                    detected_items.append({
+                        "reference": item.get("reference", ""),
+                        "title": item.get("title", ""),
+                        "description": item.get("description", ""),
+                        "unit": item.get("unit", "u"),
+                        "quantity": qty,
+                        "unit_price_ht": unit_p,
+                        "cost_ht": cost_p,
+                        "vat_rate": vat,
+                        "line_total_ht": round(qty * unit_p, 2)
+                    })
 
-        # 6. Garde-fou ultime
-        if not detected_items:
-            return {
-                "error": "Aucune fourniture ni main d'œuvre concrète n'a été comprise. Veuillez mentionner le matériel ou le temps de pose.",
-                "transcribed_text": clean_text,
-                "items": [],
-                "client_name": client_name
-            }
+        # Dedoublonnage
+        unique_items = []
+        seen = set()
+        for it in detected_items:
+            if it["title"] not in seen:
+                seen.add(it["title"])
+                unique_items.append(it)
+
+        # Si rien n'a ete trouve, ajouter forfait
+        if not unique_items:
+            unique_items.append({
+                "reference": "PREST-FORFAIT",
+                "title": "Travaux et reparations sur site",
+                "description": clean_text,
+                "unit": "forfait",
+                "quantity": 1.0,
+                "unit_price_ht": 250.0,
+                "cost_ht": 90.0,
+                "vat_rate": 10.0,
+                "line_total_ht": 250.0
+            })
+
+        total_ht = sum(it["line_total_ht"] for it in unique_items)
+        total_tva = sum(it["line_total_ht"] * (it["vat_rate"] / 100.0) for it in unique_items)
+        total_ttc = total_ht + total_tva
+        total_cost = sum(it["quantity"] * it.get("cost_ht", 0.0) for it in unique_items)
+        margin_euro = total_ht - total_cost
+        margin_rate = round((margin_euro / total_ht) * 100) if total_ht > 0 else 0
 
         return {
+            "status": "success",
+            "transcription": clean_text,
             "client_name": client_name,
-            "client_phone": client_phone,
-            "address": address,
-            "items": detected_items,
-            "transcribed_text": clean_text
+            "address": address or "Sur site",
+            "items": unique_items,
+            "total_ht": round(total_ht, 2),
+            "total_tva": round(total_tva, 2),
+            "total_ttc": round(total_ttc, 2),
+            "estimated_cost_ht": round(total_cost, 2),
+            "estimated_margin_euro": round(margin_euro, 2),
+            "estimated_margin_rate": margin_rate,
+            "summary": f"{len(unique_items)} prestation(s) pour {client_name} - {total_ttc:.2f} â‚¬ TTC"
         }
+

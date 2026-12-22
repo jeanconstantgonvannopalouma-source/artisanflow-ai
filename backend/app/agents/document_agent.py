@@ -35,3 +35,19 @@ class DocumentAgent:
             "confidence": 0.95,
             "summary": f"Facture d'achat {detected_supplier} de {amount:.2f} EUR TTC"
         }
+
+def run_document_agent(text: str) -> dict:
+    """Adaptateur de compatibilite avec l'orchestrateur."""
+    if not isinstance(text, str):
+        raise TypeError("Le contenu doit etre une chaine de caracteres.")
+
+    if not text.strip():
+        raise ValueError("Impossible d'analyser un document vide.")
+
+    agent = DocumentAgent()
+    result = agent.process_file_content(text)
+
+    if not isinstance(result, dict):
+        raise TypeError("DocumentAgent doit retourner un dictionnaire.")
+
+    return result

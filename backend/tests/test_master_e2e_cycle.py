@@ -126,10 +126,10 @@ def test_full_artisan_lifecycle_e2e():
         # 4. PAIEMENT STRIPE DE L'ACOMPTE
         # -------------------------------------------------------------
         checkout_req = CheckoutRequest(invoice_id=deposit_invoice_id)
-        checkout_res = create_checkout_session(checkout_req, db)
+        checkout_res = create_checkout_session(payload=checkout_req, db=db)
         assert "checkout_url" in checkout_res
         
-        conf_res = confirm_payment(deposit_invoice_id, db)
+        conf_res = confirm_payment(invoice_id=deposit_invoice_id, db=db)
         assert conf_res["status"] == "paid"
         print(f"[4/8] 💳 Acompte 30% encaissé via Stripe | Statut: PAID (Quittance générée)")
 
@@ -204,7 +204,7 @@ def test_full_artisan_lifecycle_e2e():
             if hasattr(reminders, func_name):
                 func = getattr(reminders, func_name)
                 try:
-                    res = func(balance_invoice_id, db)
+                    res = func(invoice_id=balance_invoice_id, tenant_id=TENANT_ID, db=db)
                     pdf_bytes = res.body if hasattr(res, "body") else res
                     break
                 except TypeError:

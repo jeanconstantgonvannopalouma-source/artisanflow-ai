@@ -1,27 +1,41 @@
+"""
+ArtisanFlow AI - Routeur Paiements & Stripe Checkout
+Gestion des sessions de paiement d'acompte (30%), validation d'encaissement
+et Webhook Stripe sécurisé avec vérification de signature.
+"""
+
 import os
+import json
 import uuid
-from fastapi import Request
+import logging
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import text
+
 from app.database import get_db
 
-router = APIRouter(prefix="/payments", tags=["payments"])
+logger = logging.getLogger("artisanflow.payments")
+router = APIRouter(prefix="/payments", tags=["Paiements"])
 
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+FRONTEND_URL = os.getenv("FRONTEND_URL") or os.getenv("APP_URL") or "http://localhost:3000"
+
 
 class CheckoutRequest(BaseModel):
     invoice_id: str
-    success_url: Optional[str] = "http://localhost:3000/sign/success"
-    cancel_url: Optional[str] = "http://localhost:3000"
+    success_url: Optional[str] = None
+    cancel_url: Optional[str] = None
+
 
 @router.post("/create-checkout-session")
 def create_checkout_session(payload: CheckoutRequest, db: Session = Depends(get_db)):
     """
     Génère une session Stripe Checkout pour régler une facture d'acompte (30%).
+    Accessible publiquement par le client final signataire ou l'artisan.
     Supporte le mode réel Stripe et un mode Sandbox / Démo automatique.
     """
     inv_sql = text("""
@@ -38,8 +52,11 @@ def create_checkout_session(payload: CheckoutRequest, db: Session = Depends(get_
     if invoice["status"] == "paid":
         raise HTTPException(status_code=400, detail="Cette facture d'acompte est déjà réglée.")
 
-    amount_cents = int(round(float(invoice["total_ttc"]) * 100))
-    inv_number = invoice["invoice_number"]
+    amount_cents = int(round(float(invoice["total_ttc"] or 0.0) * 100))
+    inv_number = invoice["invoice_number"] or "FAC-ACOMPTE"
+
+    success_url = payload.success_url or f"{FRONTEND_URL}/sign/success"
+    cancel_url = payload.cancel_url or FRONTEND_URL
 
     # Si clé Stripe configurée (mode réel / test Stripe)
     if STRIPE_SECRET_KEY and STRIPE_SECRET_KEY.startswith("sk_"):
@@ -67,8 +84,8 @@ def create_checkout_session(payload: CheckoutRequest, db: Session = Depends(get_
                     "invoice_number": inv_number,
                     "tenant_id": str(invoice["tenant_id"]),
                 },
-                success_url=f"{payload.success_url}?session_id={{CHECKOUT_SESSION_ID}}&invoice_id={invoice['id']}",
-                cancel_url=payload.cancel_url,
+                success_url=f"{success_url}?session_id={{CHECKOUT_SESSION_ID}}&invoice_id={invoice['id']}",
+                cancel_url=cancel_url,
             )
             return {
                 "checkout_url": session.url,
@@ -76,17 +93,18 @@ def create_checkout_session(payload: CheckoutRequest, db: Session = Depends(get_
                 "mode": "stripe_live_or_test"
             }
         except Exception as e:
-            print(f"[STRIPE ERROR] {e} -> Basculement en mode Sandbox sécurisé.")
+            logger.warning(f"[STRIPE ERROR] {e} -> Basculement en mode Sandbox sécurisé.")
 
-    # Mode Sandbox / Démo automatique
+    # Mode Sandbox / Démo automatique (si pas de clé Stripe ou échec)
     fake_session_id = f"cs_test_artisanflow_{uuid.uuid4().hex[:16]}"
-    sandbox_url = f"{payload.success_url}?session_id={fake_session_id}&invoice_id={invoice['id']}"
+    sandbox_url = f"{success_url}?session_id={fake_session_id}&invoice_id={invoice['id']}"
     
     return {
         "checkout_url": sandbox_url,
         "session_id": fake_session_id,
         "mode": "sandbox"
     }
+
 
 @router.post("/confirm-payment/{invoice_id}")
 def confirm_payment(invoice_id: str, db: Session = Depends(get_db)):
@@ -102,7 +120,7 @@ def confirm_payment(invoice_id: str, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
     update_sql = text("""
         UPDATE invoices 
-        SET status = 'paid', payment_date = :now
+        SET status = 'paid', is_paid = true, amount_due_cents = 0, payment_date = :now, updated_at = :now
         WHERE id = :id
     """)
     db.execute(update_sql, {"id": invoice_id, "now": now})
@@ -116,7 +134,6 @@ def confirm_payment(invoice_id: str, db: Session = Depends(get_db)):
         "payment_date": now.isoformat()
     }
 
-STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
 
 @router.post("/webhook")
 async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
@@ -136,6 +153,7 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
                 payload, sig_header, STRIPE_WEBHOOK_SECRET
             )
         except Exception as e:
+            logger.error(f"Échec vérification signature Webhook Stripe : {e}")
             raise HTTPException(status_code=400, detail=f"Webhook signature verification failed: {e}")
     else:
         # Traitement direct du JSON si test sans clé webhook
@@ -153,10 +171,14 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
         if invoice_id:
             now = datetime.now(timezone.utc)
             db.execute(
-                text("UPDATE invoices SET status = 'paid', payment_date = :now WHERE id = :id"),
+                text("""
+                    UPDATE invoices 
+                    SET status = 'paid', is_paid = true, amount_due_cents = 0, payment_date = :now, updated_at = :now
+                    WHERE id = :id
+                """),
                 {"id": invoice_id, "now": now}
             )
             db.commit()
-            print(f"[STRIPE WEBHOOK] Facture {invoice_id} marquée 'paid' avec succès.")
+            logger.info(f"[STRIPE WEBHOOK] Facture {invoice_id} marquée 'paid' avec succès.")
 
     return {"status": "success", "event": event_type}

@@ -1,16 +1,28 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy.orm import Session
-from sqlalchemy import text
+"""
+ArtisanFlow AI - Routeur Interventions & Fiches de Chantier
+Gestion du planning terrain, téléversement de photos Avant/Après,
+signature électronique du Procès-Verbal de Réception (PV),
+génération du PV PDF et conversion immédiate en facture de solde.
+Sécurisé multi-tenant avec validation de jeton JWT Supabase.
+"""
+
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 from datetime import datetime, date
 import uuid
 import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.orm import Session
+from sqlalchemy import text
+
 from app.database import get_db
+from app.core.auth import get_current_tenant_id
 from app.services.pdf_generator import PDFGenerator
 from app.routers.settings import get_tenant_company_info
 
 router = APIRouter(prefix="/interventions", tags=["Interventions"])
+
 
 class InterventionCreate(BaseModel):
     client_name: str
@@ -23,6 +35,7 @@ class InterventionCreate(BaseModel):
     notes: Optional[str] = None
     quote_id: Optional[str] = None
 
+
 class InterventionUpdate(BaseModel):
     title: Optional[str] = None
     intervention_type: Optional[str] = None
@@ -34,32 +47,35 @@ class InterventionUpdate(BaseModel):
     notes: Optional[str] = None
     status: Optional[str] = None
 
+
 class InterventionSign(BaseModel):
     signature_data: str  # Base64 Data URL
     signer_name: str
 
+
 class InterventionPhotoUpload(BaseModel):
     photo_type: str  # 'before' or 'after'
-    photo_url: str  # Base64 or URL
+    photo_url: str   # Base64 or URL
     caption: Optional[str] = None
+
 
 @router.get("/")
 def list_interventions(
-    tenant_id: Optional[str] = Query(None),
-    status: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(None, alias="status"),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+    """Liste toutes les interventions appartenant strictement au tenant connecté."""
     query = """
         SELECT i.*, q.quote_number, q.amount_ttc_cents, q.total_ttc
         FROM interventions i
         LEFT JOIN quotes q ON i.quote_id = q.id
         WHERE i.tenant_id = :tenant_id
     """
-    params = {"tenant_id": active_tenant}
-    if status and status != "all":
+    params = {"tenant_id": tenant_id}
+    if status_filter and status_filter != "all":
         query += " AND i.status = :status"
-        params["status"] = status
+        params["status"] = status_filter
     query += " ORDER BY i.scheduled_date ASC, i.scheduled_time ASC, i.created_at DESC"
 
     rows = db.execute(text(query), params).mappings().all()
@@ -91,20 +107,21 @@ def list_interventions(
         })
     return results
 
+
 @router.post("/")
 def create_intervention(
     data: InterventionCreate,
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+    """Crée une nouvelle intervention planifiée pour le tenant authentifié."""
     new_id = str(uuid.uuid4())
     sched_date = data.scheduled_date or str(date.today())
 
-    # Trouver client correspondant ou l'associer
+    # Trouver client correspondant dans l'espace de ce tenant
     client_res = db.execute(
         text("SELECT id FROM clients WHERE tenant_id = :t AND (name ILIKE :n OR company_name ILIKE :n) LIMIT 1"),
-        {"t": active_tenant, "n": f"%{data.client_name}%"}
+        {"t": tenant_id, "n": f"%{data.client_name}%"}
     ).mappings().first()
     client_id = str(client_res["id"]) if client_res else None
 
@@ -119,7 +136,7 @@ def create_intervention(
     """
     db.execute(text(insert_sql), {
         "id": new_id,
-        "tenant_id": active_tenant,
+        "tenant_id": tenant_id,
         "client_id": client_id,
         "client_name": data.client_name,
         "client_phone": data.client_phone,
@@ -134,36 +151,48 @@ def create_intervention(
     db.commit()
     return {"id": new_id, "status": "scheduled", "message": "Intervention planifiée avec succès"}
 
+
 @router.patch("/{intervention_id}/status")
 def update_status(
     intervention_id: str,
-    status: str = Query(...),
+    status_val: str = Query(..., alias="status"),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    inter = db.execute(text("SELECT id FROM interventions WHERE id = :id"), {"id": intervention_id}).first()
+    """Met à jour le statut de l'intervention (contrôle strict de tenant)."""
+    inter = db.execute(
+        text("SELECT id FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": intervention_id, "tenant_id": tenant_id}
+    ).first()
     if not inter:
-        raise HTTPException(status_code=404, detail="Intervention introuvable")
+        raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
-    completed_at = datetime.utcnow() if status == "completed" else None
+    completed_at = datetime.utcnow() if status_val == "completed" else None
     db.execute(
-        text("UPDATE interventions SET status = :st, completed_at = :cat WHERE id = :id"),
-        {"st": status, "cat": completed_at, "id": intervention_id}
+        text("UPDATE interventions SET status = :st, completed_at = :cat WHERE id = :id AND tenant_id = :tenant_id"),
+        {"st": status_val, "cat": completed_at, "id": intervention_id, "tenant_id": tenant_id}
     )
     db.commit()
-    return {"status": "success", "new_status": status}
+    return {"status": "success", "new_status": status_val}
+
 
 @router.put("/{intervention_id}")
 def update_intervention(
     intervention_id: str,
     payload: InterventionUpdate,
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    inter = db.execute(text("SELECT id FROM interventions WHERE id = :id"), {"id": intervention_id}).first()
+    """Met à jour une intervention existante."""
+    inter = db.execute(
+        text("SELECT id FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": intervention_id, "tenant_id": tenant_id}
+    ).first()
     if not inter:
-        raise HTTPException(status_code=404, detail="Intervention introuvable")
+        raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
     fields = []
-    params = {"id": intervention_id}
+    params = {"id": intervention_id, "tenant_id": tenant_id}
     if payload.title is not None:
         fields.append("title = :title")
         params["title"] = payload.title
@@ -193,29 +222,43 @@ def update_intervention(
         params["status"] = payload.status
 
     if fields:
-        sql = f"UPDATE interventions SET {', '.join(fields)} WHERE id = :id"
+        sql = f"UPDATE interventions SET {', '.join(fields)} WHERE id = :id AND tenant_id = :tenant_id"
         db.execute(text(sql), params)
         db.commit()
     return {"status": "success"}
 
+
 @router.delete("/{intervention_id}")
-def delete_intervention(intervention_id: str, db: Session = Depends(get_db)):
-    db.execute(text("DELETE FROM interventions WHERE id = :id"), {"id": intervention_id})
+def delete_intervention(
+    intervention_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    """Supprime une intervention (accès réservé au propriétaire)."""
+    result = db.execute(
+        text("DELETE FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": intervention_id, "tenant_id": tenant_id}
+    )
     db.commit()
-    return {"status": "success", "message": "Intervention supprimée"}
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Intervention introuvable ou déjà supprimée.")
+    return {"status": "success", "message": "Intervention supprimée avec succès."}
+
 
 @router.post("/{intervention_id}/photos")
 def add_photo(
     intervention_id: str,
     payload: InterventionPhotoUpload,
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
+    """Ajoute une photo Avant ou Après travaux sur le chantier."""
     inter = db.execute(
-        text("SELECT before_photos, after_photos FROM interventions WHERE id = :id"),
-        {"id": intervention_id}
+        text("SELECT before_photos, after_photos FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": intervention_id, "tenant_id": tenant_id}
     ).mappings().first()
     if not inter:
-        raise HTTPException(status_code=404, detail="Intervention introuvable")
+        raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
     photo_entry = {
         "id": str(uuid.uuid4())[:8],
@@ -234,18 +277,28 @@ def add_photo(
 
     current_photos.append(photo_entry)
     db.execute(
-        text(f"UPDATE interventions SET {col_name} = :p_data WHERE id = :id"),
-        {"p_data": json.dumps(current_photos), "id": intervention_id}
+        text(f"UPDATE interventions SET {col_name} = :p_data WHERE id = :id AND tenant_id = :tenant_id"),
+        {"p_data": json.dumps(current_photos), "id": intervention_id, "tenant_id": tenant_id}
     )
     db.commit()
     return {"status": "success", "photo": photo_entry}
+
 
 @router.post("/{intervention_id}/sign")
 def sign_intervention(
     intervention_id: str,
     payload: InterventionSign,
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
+    """Enregistre la signature client sur le PV de réception de chantier."""
+    inter = db.execute(
+        text("SELECT id FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": intervention_id, "tenant_id": tenant_id}
+    ).first()
+    if not inter:
+        raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
+
     now = datetime.now()
     db.execute(text("""
         UPDATE interventions
@@ -254,9 +307,10 @@ def sign_intervention(
             signed_at = :signed_at,
             completed_at = :signed_at,
             status = 'completed'
-        WHERE id = :id
+        WHERE id = :id AND tenant_id = :tenant_id
     """), {
         "id": intervention_id,
+        "tenant_id": tenant_id,
         "sig": payload.signature_data,
         "signer": payload.signer_name,
         "signed_at": now
@@ -268,19 +322,22 @@ def sign_intervention(
         "signed_at": now.strftime("%d/%m/%Y à %H:%M")
     }
 
+
 @router.get("/{intervention_id}/pdf")
 def get_intervention_pdf(
     intervention_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
+    """Télécharge le Procès-Verbal de réception de travaux en PDF."""
     inter = db.execute(
-        text("SELECT * FROM interventions WHERE id = :id"),
-        {"id": intervention_id}
+        text("SELECT * FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": intervention_id, "tenant_id": tenant_id}
     ).mappings().first()
     if not inter:
-        raise HTTPException(status_code=404, detail="Intervention introuvable")
+        raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
-    company = get_tenant_company_info(db, str(inter["tenant_id"]))
+    company = get_tenant_company_info(db, tenant_id)
     gen = PDFGenerator()
     pdf_bytes = gen.generate_intervention_pdf(dict(inter), company)
 
@@ -290,26 +347,27 @@ def get_intervention_pdf(
         headers={"Content-Disposition": f"attachment; filename=PV_Intervention_{str(inter['id'])[:8]}.pdf"}
     )
 
+
 @router.post("/{intervention_id}/convert-to-final-invoice")
 def convert_to_final_invoice(
     intervention_id: str,
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+    """Convertit l'intervention terminée en facture de solde pour le tenant connecté."""
     inter = db.execute(
-        text("SELECT * FROM interventions WHERE id = :id"),
-        {"id": intervention_id}
+        text("SELECT * FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": intervention_id, "tenant_id": tenant_id}
     ).mappings().first()
     if not inter:
-        raise HTTPException(status_code=404, detail="Intervention introuvable")
+        raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
     quote = None
     quote_items = []
     if inter["quote_id"]:
         quote = db.execute(
-            text("SELECT * FROM quotes WHERE id = :qid"),
-            {"qid": inter["quote_id"]}
+            text("SELECT * FROM quotes WHERE id = :qid AND tenant_id = :tenant_id"),
+            {"qid": inter["quote_id"], "tenant_id": tenant_id}
         ).mappings().first()
         if quote and quote["items"]:
             if isinstance(quote["items"], str):
@@ -320,7 +378,7 @@ def convert_to_final_invoice(
             else:
                 quote_items = quote["items"]
 
-    # Calcul montants
+    # Calcul des montants
     total_ht = float(quote["total_ht"]) if (quote and quote["total_ht"]) else 280.0
     total_tva = float(quote["total_tva"]) if (quote and quote["total_tva"]) else round(total_ht * 0.10, 2)
     total_ttc = float(quote["total_ttc"]) if (quote and quote["total_ttc"]) else round(total_ht + total_tva, 2)
@@ -339,7 +397,7 @@ def convert_to_final_invoice(
 
     invoice_id = str(uuid.uuid4())
     year = datetime.now().year
-    count = db.execute(text("SELECT count(*) FROM invoices WHERE tenant_id = :t"), {"t": active_tenant}).scalar() or 0
+    count = db.execute(text("SELECT count(*) FROM invoices WHERE tenant_id = :t"), {"t": tenant_id}).scalar() or 0
     invoice_number = f"FAC-{year}-{count + 1:04d}"
 
     db.execute(text("""
@@ -360,7 +418,7 @@ def convert_to_final_invoice(
         )
     """), {
         "id": invoice_id,
-        "tenant_id": active_tenant,
+        "tenant_id": tenant_id,
         "client_id": inter["client_id"],
         "client_name": inter["client_name"],
         "client_phone": inter["client_phone"],
@@ -379,8 +437,8 @@ def convert_to_final_invoice(
 
     # Lier l'intervention à la facture et la marquer terminée
     db.execute(
-        text("UPDATE interventions SET invoice_id = :inv_id, status = 'completed' WHERE id = :id"),
-        {"inv_id": invoice_id, "id": intervention_id}
+        text("UPDATE interventions SET invoice_id = :inv_id, status = 'completed' WHERE id = :id AND tenant_id = :tenant_id"),
+        {"inv_id": invoice_id, "id": intervention_id, "tenant_id": tenant_id}
     )
     db.commit()
 

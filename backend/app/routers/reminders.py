@@ -1,18 +1,28 @@
+"""
+ArtisanFlow AI - Routeur Relances & Contentieux (Reminders)
+Gestion automatisée des relances d'impayés et calcul des pénalités légales
+selon l'Article L.441-10 et D.441-5 du Code de commerce (taux légal x3 + 40 €).
+Génération de Mise en Demeure sous huitaine et envoi d'emails certifiés.
+Sécurisé multi-tenant avec validation de jeton JWT Supabase.
+"""
+
 import io
 import datetime
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import text
+
 from app.database import get_db
+from app.core.auth import get_current_tenant_id
 from app.services.email_service import build_email_template, send_email_with_attachments
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 
-router = APIRouter(prefix="/reminders", tags=["reminders"])
+router = APIRouter(prefix="/reminders", tags=["Relances & Impayés"])
 
 # Taux légal x3 (Article L.441-10 C.Com) : env. 15.21% annuel
 ANNUAL_PENALTY_RATE = 0.1521
@@ -57,7 +67,7 @@ def calculate_overdue_penalties(total_ttc: float, days_overdue: int):
 
 def generate_formal_notice_pdf(invoice_data: dict, company_data: dict, client_data: dict) -> bytes:
     """
-    Génère la Lettre Officielle de Mise en Demeure de Payer (Art. L.441-10 C.Com)
+    Génère la Lettre Officielle de Mise en Demeure de Payer (Art. L.441-10 C.Com & Art. 1344 C.Civ).
     """
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -75,8 +85,8 @@ def generate_formal_notice_pdf(invoice_data: dict, company_data: dict, client_da
         parent=styles["Heading1"],
         fontSize=16,
         leading=20,
-        textColor=colors.HexColor("#991b1b"), # Rouge sombre légal
-        alignment=1, # Centré
+        textColor=colors.HexColor("#991b1b"),  # Rouge sombre légal
+        alignment=1,  # Centré
         fontName="Helvetica-Bold"
     )
     bold_style = ParagraphStyle("Bold", parent=styles["Normal"], fontSize=10, leading=14, fontName="Helvetica-Bold")
@@ -151,14 +161,14 @@ def generate_formal_notice_pdf(invoice_data: dict, company_data: dict, client_da
     story.append(calc_table)
     story.append(Spacer(1, 20))
 
-    conclusion_text = """
-    À défaut de règlement intégral de la somme de <b>{} €</b> dans un délai de <b>huit (8) jours</b> à compter de la réception de la présente, 
+    conclusion_text = f"""
+    À défaut de règlement intégral de la somme de <b>{penalties['total_due_with_penalties']:.2f} €</b> dans un délai de <b>huit (8) jours</b> à compter de la réception de la présente, 
     nous transmettrons ce dossier sans autre préavis à notre service contentieux / commissaire de justice territorialement compétent afin d'engager 
     une procédure d'injonction de payer devant le Tribunal compétent (frais de justice et dépens restant à votre charge exclusive).
     <br/><br/>
     Dans l'attente de votre prompt règlement,<br/><br/>
     <b>La Direction / Service Recouvrement</b>
-    """.format(f"{penalties['total_due_with_penalties']:.2f}")
+    """
     story.append(Paragraph(conclusion_text, normal_style))
 
     doc.build(story)
@@ -166,9 +176,13 @@ def generate_formal_notice_pdf(invoice_data: dict, company_data: dict, client_da
 
 
 @router.get("/pending")
-def get_pending_reminders(tenant_id: str, db: Session = Depends(get_db)):
+def get_pending_reminders(
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     """
-    Récupère la file d'attente des factures en retard avec calcul automatique des pénalités.
+    Récupère la file d'attente des factures en retard strictement pour le tenant authentifié
+    avec calcul automatique des pénalités L.441-10.
     """
     sql = text("""
         SELECT i.id, i.invoice_number, i.total_ttc, i.status, i.issue_date, i.due_date,
@@ -220,22 +234,38 @@ def get_pending_reminders(tenant_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/{invoice_id}/formal-notice-pdf")
-def download_formal_notice_pdf(invoice_id: str, db: Session = Depends(get_db)):
+def download_formal_notice_pdf(
+    invoice_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     """
-    Télécharge la lettre de mise en demeure en PDF officiel.
+    Télécharge la lettre de mise en demeure en PDF officiel (vérification stricte de tenant).
     """
     inv = db.execute(text("""
         SELECT i.*, CURRENT_DATE - i.due_date as days_overdue
-        FROM invoices i WHERE i.id = :id
-    """), {"id": invoice_id}).mappings().first()
+        FROM invoices i 
+        WHERE i.id = :id AND i.tenant_id = :t
+    """), {"id": invoice_id, "t": tenant_id}).mappings().first()
 
     if not inv:
-        raise HTTPException(status_code=404, detail="Facture introuvable")
+        raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
 
-    client = db.execute(text("SELECT * FROM clients WHERE id = :id"), {"id": inv["client_id"]}).mappings().first() or {}
-    comp = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"), {"t": inv["tenant_id"]}).mappings().first() or {}
+    client = None
+    if inv.get("client_id"):
+        client = db.execute(
+            text("SELECT * FROM clients WHERE id = :id AND tenant_id = :t"),
+            {"id": inv["client_id"], "t": tenant_id}
+        ).mappings().first()
+    client_data = dict(client) if client else {}
 
-    pdf_bytes = generate_formal_notice_pdf(dict(inv), dict(comp), dict(client))
+    comp = db.execute(
+        text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
+        {"t": tenant_id}
+    ).mappings().first()
+    comp_data = dict(comp) if comp else {}
+
+    pdf_bytes = generate_formal_notice_pdf(dict(inv), comp_data, client_data)
 
     return Response(
         content=pdf_bytes,
@@ -245,27 +275,44 @@ def download_formal_notice_pdf(invoice_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/send/{invoice_id}")
-def send_reminder_action(invoice_id: str, db: Session = Depends(get_db)):
+def send_reminder_action(
+    invoice_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     """
     Envoie l'email de relance adapté au niveau de retard (Niveau 1, 2 ou 3 avec LRAR PDF).
+    Accès strictement réservé au tenant propriétaire de la facture.
     """
     inv = db.execute(text("""
         SELECT i.*, CURRENT_DATE - i.due_date as days_overdue
-        FROM invoices i WHERE i.id = :id
-    """), {"id": invoice_id}).mappings().first()
+        FROM invoices i 
+        WHERE i.id = :id AND i.tenant_id = :t
+    """), {"id": invoice_id, "t": tenant_id}).mappings().first()
 
     if not inv:
-        raise HTTPException(status_code=404, detail="Facture introuvable")
+        raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
 
-    client = db.execute(text("SELECT * FROM clients WHERE id = :id"), {"id": inv["client_id"]}).mappings().first() or {}
-    comp = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"), {"t": inv["tenant_id"]}).mappings().first() or {}
+    client = None
+    if inv.get("client_id"):
+        client = db.execute(
+            text("SELECT * FROM clients WHERE id = :id AND tenant_id = :t"),
+            {"id": inv["client_id"], "t": tenant_id}
+        ).mappings().first()
+    client_data = dict(client) if client else {}
+
+    comp = db.execute(
+        text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
+        {"t": tenant_id}
+    ).mappings().first()
+    comp_data = dict(comp) if comp else {}
 
     amount = float(inv["total_ttc"] or 0)
     days = max(1, int(inv.get("days_overdue") or 1))
     pen = calculate_overdue_penalties(amount, days)
 
-    to_email = client.get("email") or "client@artisanflow.fr"
-    client_name = client.get("name") or "Madame, Monsieur"
+    to_email = client_data.get("email") or "client@artisanflow.fr"
+    client_name = client_data.get("name") or "Madame, Monsieur"
     inv_num = inv["invoice_number"]
 
     attachments = []
@@ -274,7 +321,7 @@ def send_reminder_action(invoice_id: str, db: Session = Depends(get_db)):
         # Niveau 3 : Mise en demeure avec PDF
         title = f"🔴 MISE EN DEMEURE : Facture impayée #{inv_num}"
         message = f"Malgré nos précédentes relances, la facture #{inv_num} échue depuis {days} jours reste impayée. Veuillez trouver ci-joint votre lettre officielle de mise en demeure de payer sous huitaine avant transmission à notre service contentieux."
-        pdf_bytes = generate_formal_notice_pdf(dict(inv), dict(comp), dict(client))
+        pdf_bytes = generate_formal_notice_pdf(dict(inv), comp_data, client_data)
         attachments.append({"filename": f"Mise_En_Demeure_{inv_num}.pdf", "content": pdf_bytes})
     elif pen["level"] == 2:
         # Niveau 2 : Relance ferme
@@ -296,7 +343,7 @@ def send_reminder_action(invoice_id: str, db: Session = Depends(get_db)):
             "Pénalités applicables": f"{(pen['interest_amount'] + pen['fixed_indemnity']):.2f} €",
             "Total réclamé": f"{pen['total_due_with_penalties']:.2f} € TTC"
         },
-        company_name=comp.get("company_name", "ArtisanFlow BTP")
+        company_name=comp_data.get("company_name", "ArtisanFlow BTP")
     )
 
     res = send_email_with_attachments(

@@ -1,74 +1,96 @@
-﻿import io
+﻿"""
+ArtisanFlow AI - Routeur Factures (Invoices)
+Gestion complète du cycle de facturation BTP : liste des factures,
+génération de la facture de solde avec déduction automatique d'acompte (30%),
+encaissement/marquage payé, export PDF facture et Cerfa TVA réduite (10% / 5.5%).
+Sécurisé multi-tenant avec validation de jeton JWT Supabase.
+"""
+
+import io
 import json
 import uuid
 from datetime import datetime, date
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text
+
 from app.database import get_db
+from app.core.auth import get_current_tenant_id
 from app.services.pdf_generator import PDFGenerator
 
 router = APIRouter(prefix="/invoices", tags=["Invoices"])
 
-DEFAULT_TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
 
 @router.get("/")
-def get_invoices(tenant_id: Optional[str] = Query(None), db: Session = Depends(get_db)):
-    tid = tenant_id or DEFAULT_TENANT_ID
-    rows = db.execute(
-        text("SELECT * FROM invoices WHERE tenant_id = :t ORDER BY created_at DESC"),
-        {"t": tid}
-    ).mappings().all()
-    
-    invoices_list = []
-    for r in rows:
-        d = dict(r)
-        d["id"] = str(d["id"])
-        d["tenant_id"] = str(d["tenant_id"])
-        if d.get("client_id"):
-            d["client_id"] = str(d["client_id"])
-        if d.get("quote_id"):
-            d["quote_id"] = str(d["quote_id"])
-        if d.get("issue_date") and isinstance(d["issue_date"], (date, datetime)):
-            d["issue_date"] = str(d["issue_date"])
-        if d.get("due_date") and isinstance(d["due_date"], (date, datetime)):
-            d["due_date"] = str(d["due_date"])
-        if d.get("created_at") and isinstance(d["created_at"], (date, datetime)):
-            d["created_at"] = d["created_at"].isoformat()
-        invoices_list.append(d)
-    return invoices_list
+def get_invoices(
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    """Liste toutes les factures appartenant strictement au tenant connecté."""
+    try:
+        rows = db.execute(
+            text("SELECT * FROM invoices WHERE tenant_id = :t ORDER BY created_at DESC"),
+            {"t": tenant_id}
+        ).mappings().all()
+        
+        invoices_list = []
+        for r in rows:
+            d = dict(r)
+            d["id"] = str(d["id"])
+            d["tenant_id"] = str(d["tenant_id"])
+            if d.get("client_id"):
+                d["client_id"] = str(d["client_id"])
+            if d.get("quote_id"):
+                d["quote_id"] = str(d["quote_id"])
+            if d.get("issue_date") and isinstance(d["issue_date"], (date, datetime)):
+                d["issue_date"] = str(d["issue_date"])
+            if d.get("due_date") and isinstance(d["due_date"], (date, datetime)):
+                d["due_date"] = str(d["due_date"])
+            if d.get("created_at") and isinstance(d["created_at"], (date, datetime)):
+                d["created_at"] = d["created_at"].isoformat()
+            invoices_list.append(d)
+        return invoices_list
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.post("/from-quote/{quote_id}")
 def create_final_invoice_from_quote(
     quote_id: str,
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     """
-    Génère la facture finale de solde pour un devis signé :
+    Génère la facture finale de solde pour un devis signé du tenant :
     - Reprend les prestations complètes du devis
-    - Déduit automatiquement l'acompte 30% perçu
+    - Déduit automatiquement l'acompte 30% perçu (FAC-AC30-XXX)
     - Calcule le solde restant à payer (70%)
     """
     try:
-        quote = db.execute(text("SELECT * FROM quotes WHERE id = :id"), {"id": quote_id}).mappings().first()
+        quote = db.execute(
+            text("SELECT * FROM quotes WHERE id = :id AND tenant_id = :t"),
+            {"id": quote_id, "t": tenant_id}
+        ).mappings().first()
+        
         if not quote:
-            raise HTTPException(status_code=404, detail="Devis non trouvé")
+            raise HTTPException(status_code=404, detail="Devis non trouvé ou accès non autorisé.")
 
-        tid = quote["tenant_id"] or tenant_id or DEFAULT_TENANT_ID
         client_id = quote.get("client_id")
         
         # Résolution du client
         if not client_id:
-            find_client = db.execute(text("SELECT id FROM clients WHERE tenant_id = :t LIMIT 1"), {"t": tid}).mappings().first()
+            find_client = db.execute(
+                text("SELECT id FROM clients WHERE tenant_id = :t LIMIT 1"),
+                {"t": tenant_id}
+            ).mappings().first()
             client_id = find_client["id"] if find_client else str(uuid.uuid4())
 
-        # Vérifier si l'acompte existe
+        # Vérifier si l'acompte existe pour ce devis et ce tenant
         deposit_inv = db.execute(
-            text("SELECT * FROM invoices WHERE quote_id = :qid AND invoice_number LIKE 'FAC-AC30-%' LIMIT 1"),
-            {"qid": quote_id}
+            text("SELECT * FROM invoices WHERE quote_id = :qid AND tenant_id = :t AND invoice_number LIKE 'FAC-AC30-%' LIMIT 1"),
+            {"qid": quote_id, "t": tenant_id}
         ).mappings().first()
 
         # Lecture des prestations du devis
@@ -103,7 +125,10 @@ def create_final_invoice_from_quote(
             final_tva = total_market_tva
             final_ttc = total_market_ttc
 
-        cnt_inv = db.execute(text("SELECT COUNT(*) as count FROM invoices WHERE tenant_id = :t"), {"t": str(tid)}).mappings().first()
+        cnt_inv = db.execute(
+            text("SELECT COUNT(*) as count FROM invoices WHERE tenant_id = :t"),
+            {"t": tenant_id}
+        ).mappings().first()
         inv_idx = (cnt_inv["count"] if cnt_inv else 0) + 1
         year = datetime.now().year
         final_inv_num = f"FAC-{year}-{inv_idx:04d}"
@@ -124,7 +149,7 @@ def create_final_invoice_from_quote(
             )
         """), {
             "id": new_inv_id,
-            "tid": str(tid),
+            "tid": tenant_id,
             "cid": str(client_id),
             "qid": quote_id,
             "num": final_inv_num,
@@ -139,7 +164,10 @@ def create_final_invoice_from_quote(
         })
 
         # Mettre à jour le statut du devis
-        db.execute(text("UPDATE quotes SET status = 'invoiced' WHERE id = :id"), {"id": quote_id})
+        db.execute(
+            text("UPDATE quotes SET status = 'invoiced' WHERE id = :id AND tenant_id = :t"),
+            {"id": quote_id, "t": tenant_id}
+        )
         db.commit()
 
         return {
@@ -157,27 +185,57 @@ def create_final_invoice_from_quote(
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @router.post("/{invoice_id}/pay")
-def mark_invoice_as_paid(invoice_id: str, db: Session = Depends(get_db)):
-    row = db.execute(text("SELECT id FROM invoices WHERE id = :id"), {"id": invoice_id}).fetchone()
+def mark_invoice_as_paid(
+    invoice_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    """Marque une facture comme payée (accès strictement restreint au tenant propriétaire)."""
+    row = db.execute(
+        text("SELECT id FROM invoices WHERE id = :id AND tenant_id = :t"),
+        {"id": invoice_id, "t": tenant_id}
+    ).fetchone()
+    
     if not row:
-        raise HTTPException(status_code=404, detail="Facture introuvable")
-    db.execute(text("UPDATE invoices SET status = 'paid', is_paid = true, amount_due_cents = 0 WHERE id = :id"), {"id": invoice_id})
+        raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
+    
+    db.execute(
+        text("UPDATE invoices SET status = 'paid', is_paid = true, amount_due_cents = 0 WHERE id = :id AND tenant_id = :t"),
+        {"id": invoice_id, "t": tenant_id}
+    )
     db.commit()
-    return {"status": "success", "message": "Facture marquée comme payée"}
+    return {"status": "success", "message": "Facture marquée comme payée avec succès."}
+
 
 @router.get("/{invoice_id}/pdf")
-def get_invoice_pdf(invoice_id: str, db: Session = Depends(get_db)):
-    row = db.execute(text("SELECT * FROM invoices WHERE id = :id"), {"id": invoice_id}).mappings().first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Facture introuvable")
+def get_invoice_pdf(
+    invoice_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    """Télécharge le PDF légal de la facture (sécurisé multi-tenant)."""
+    row = db.execute(
+        text("SELECT * FROM invoices WHERE id = :id AND tenant_id = :t"),
+        {"id": invoice_id, "t": tenant_id}
+    ).mappings().first()
     
-    comp_row = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :t"), {"t": row.get("tenant_id")}).mappings().first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
+    
+    comp_row = db.execute(
+        text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
+        {"t": tenant_id}
+    ).mappings().first()
     company = dict(comp_row) if comp_row else {}
 
     client_row = None
     if row.get("client_id"):
-        client_row = db.execute(text("SELECT * FROM clients WHERE id = :cid"), {"cid": row.get("client_id")}).mappings().first()
+        client_row = db.execute(
+            text("SELECT * FROM clients WHERE id = :cid AND tenant_id = :t LIMIT 1"),
+            {"cid": row.get("client_id"), "t": tenant_id}
+        ).mappings().first()
 
     raw_items = row.get("items")
     items = json.loads(raw_items) if isinstance(raw_items, str) else (list(raw_items) if raw_items else [])
@@ -208,18 +266,34 @@ def get_invoice_pdf(invoice_id: str, db: Session = Depends(get_db)):
         headers={"Content-Disposition": f"inline; filename=Facture_{num}.pdf"}
     )
 
+
 @router.get("/{invoice_id}/cerfa-tva-pdf")
 @router.get("/{invoice_id}/cerfa-pdf")
-def get_invoice_cerfa_pdf(invoice_id: str, db: Session = Depends(get_db)):
-    row = db.execute(text("SELECT * FROM invoices WHERE id = :id"), {"id": invoice_id}).mappings().first()
+def get_invoice_cerfa_pdf(
+    invoice_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    """Télécharge l'attestation Cerfa TVA simplifiée BTP (sécurisé multi-tenant)."""
+    row = db.execute(
+        text("SELECT * FROM invoices WHERE id = :id AND tenant_id = :t"),
+        {"id": invoice_id, "t": tenant_id}
+    ).mappings().first()
+    
     if not row:
-        raise HTTPException(status_code=404, detail="Facture introuvable")
+        raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
 
     client_row = None
     if row.get("client_id"):
-        client_row = db.execute(text("SELECT * FROM clients WHERE id = :cid"), {"cid": row.get("client_id")}).mappings().first()
+        client_row = db.execute(
+            text("SELECT * FROM clients WHERE id = :cid AND tenant_id = :t LIMIT 1"),
+            {"cid": row.get("client_id"), "t": tenant_id}
+        ).mappings().first()
 
-    comp_row = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :t"), {"t": row.get("tenant_id")}).mappings().first()
+    comp_row = db.execute(
+        text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
+        {"t": tenant_id}
+    ).mappings().first()
     company = dict(comp_row) if comp_row else {}
 
     tot_ttc = float(row.get("total_ttc") or (row.get("amount_ttc_cents", 0) / 100) or 0.0)

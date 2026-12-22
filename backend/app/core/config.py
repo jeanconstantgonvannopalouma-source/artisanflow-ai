@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "ArtisanFlow AI"
     VERSION: str = "0.1.0"
     APP_VERSION: str = "0.1.0"
-    DEBUG: bool = True
+    DEBUG: bool = False
     API_V1_STR: str = "/api/v1"
     
     DATABASE_URL: str

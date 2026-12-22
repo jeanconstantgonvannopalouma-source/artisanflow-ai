@@ -8,7 +8,6 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 # 1. Chargement du .env
 backend_env = Path(__file__).resolve().parent.parent / ".env"
 root_env = Path(__file__).resolve().parent.parent.parent / ".env"
-
 if backend_env.exists():
     load_dotenv(dotenv_path=backend_env)
 elif root_env.exists():
@@ -25,15 +24,17 @@ DATABASE_URL = (
 if not DATABASE_URL:
     raise ValueError(f"DATABASE_URL introuvable dans {backend_env}")
 
-# 2. Correction du dialecte pour SQLAlchemy 2.0
+# 2. Utilisation systématique du driver pg8000 (Pure Python, sans DLL native)
 if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+pg8000://", 1)
+elif DATABASE_URL.startswith("postgresql://") and "+pg8000" not in DATABASE_URL:
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+pg8000://", 1)
 
-# 3. Nettoyage du paramètre 'pgbouncer' pour psycopg3
+# 3. Nettoyage du paramètre pgbouncer
 if "?" in DATABASE_URL:
     url_parts = urllib.parse.urlsplit(DATABASE_URL)
     query_dict = urllib.parse.parse_qs(url_parts.query)
-    query_dict.pop("pgbouncer", None)  # Supprime pgbouncer si présent
+    query_dict.pop("pgbouncer", None)
     new_query = urllib.parse.urlencode(query_dict, doseq=True)
     DATABASE_URL = urllib.parse.urlunsplit((
         url_parts.scheme,
@@ -47,7 +48,8 @@ engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
     pool_size=10,
-    max_overflow=20
+    max_overflow=20,
+    pool_recycle=300
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

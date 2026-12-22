@@ -1,8 +1,18 @@
+"""
+ArtisanFlow AI - Routeur Emails & Envois Certifiés
+Envoi de devis avec signature en ligne, reçus de paiement d'acompte (30%)
+et Pack Clôture complet (Facture solde 70% + PV Réception Spinetta + Cerfa 13948*05).
+Sécurisé multi-tenant avec validation de jeton JWT Supabase.
+"""
+
+import os
 import json
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import text
+
 from app.database import get_db
+from app.core.auth import get_current_tenant_id
 from app.services.email_service import build_email_template, send_email_with_attachments
 from app.services.pdf_generator import (
     generate_quote_pdf,
@@ -11,7 +21,9 @@ from app.services.pdf_generator import (
     generate_cerfa_vat_pdf
 )
 
-router = APIRouter(prefix="/emails", tags=["emails"])
+router = APIRouter(prefix="/emails", tags=["Emails"])
+
+FRONTEND_URL = os.getenv("FRONTEND_URL") or os.getenv("APP_URL") or "http://localhost:3000"
 
 
 def parse_json_items(raw_items):
@@ -26,27 +38,32 @@ def parse_json_items(raw_items):
 
 
 @router.post("/send-quote/{quote_id}")
-def send_quote_email(quote_id: str, db: Session = Depends(get_db)):
+def send_quote_email(
+    quote_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     """
     Envoie le devis PDF au client avec le lien de signature électronique directe.
+    Accès strictement réservé au tenant propriétaire du devis.
     """
     q_sql = text("""
         SELECT q.*,
                c.name as client_name, c.email as client_email, c.address as client_address
         FROM quotes q
         LEFT JOIN clients c ON q.client_id = c.id
-        WHERE q.id = :id
+        WHERE q.id = :id AND q.tenant_id = :tenant_id
     """)
-    quote = db.execute(q_sql, {"id": quote_id}).mappings().first()
+    quote = db.execute(q_sql, {"id": quote_id, "tenant_id": tenant_id}).mappings().first()
     if not quote:
-        raise HTTPException(status_code=404, detail="Devis introuvable")
+        raise HTTPException(status_code=404, detail="Devis introuvable ou accès non autorisé.")
 
     client_email = quote.get("client_email") or "client@artisanflow.fr"
     client_name = quote.get("client_name") or quote.get("client_name_cached") or "Madame, Monsieur"
 
     comp = db.execute(
         text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
-        {"t": quote["tenant_id"]}
+        {"t": tenant_id}
     ).mappings().first() or {}
 
     client_dict = {
@@ -64,7 +81,7 @@ def send_quote_email(quote_id: str, db: Session = Depends(get_db)):
 
     pdf_bytes = generate_quote_pdf(quote_dict, dict(comp), client_dict)
 
-    sign_url = f"http://localhost:3000/sign/{quote['id']}"
+    sign_url = f"{FRONTEND_URL}/sign/{quote['id']}"
 
     html = build_email_template(
         title=f"Votre devis de travaux #{quote.get('quote_number') or quote.get('number')}",
@@ -91,7 +108,11 @@ def send_quote_email(quote_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/send-deposit-receipt/{invoice_id}")
-def send_deposit_receipt_email(invoice_id: str, db: Session = Depends(get_db)):
+def send_deposit_receipt_email(
+    invoice_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     """
     Envoie le reçu de règlement de l'acompte 30% avec la facture acquittée en pièce jointe.
     """
@@ -99,18 +120,18 @@ def send_deposit_receipt_email(invoice_id: str, db: Session = Depends(get_db)):
         SELECT i.*, c.name as client_name, c.email as client_email, c.address as client_address
         FROM invoices i
         LEFT JOIN clients c ON i.client_id = c.id
-        WHERE i.id = :id
+        WHERE i.id = :id AND i.tenant_id = :tenant_id
     """)
-    inv = db.execute(inv_sql, {"id": invoice_id}).mappings().first()
+    inv = db.execute(inv_sql, {"id": invoice_id, "tenant_id": tenant_id}).mappings().first()
     if not inv:
-        raise HTTPException(status_code=404, detail="Facture introuvable")
+        raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
 
     client_email = inv.get("client_email") or "client@artisanflow.fr"
     client_name = inv.get("client_name") or "Madame, Monsieur"
 
     comp = db.execute(
         text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
-        {"t": inv["tenant_id"]}
+        {"t": tenant_id}
     ).mappings().first() or {}
 
     client_dict = {
@@ -149,30 +170,45 @@ def send_deposit_receipt_email(invoice_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/send-closing-pack/{quote_id}")
-def send_closing_pack_email(quote_id: str, db: Session = Depends(get_db)):
+def send_closing_pack_email(
+    quote_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     """
     Envoie le Pack Clôture complet au client :
     1. Facture de solde 70% (avec acompte déduit)
     2. PV de Réception de Chantier (Garantie Spinetta)
     3. CERFA 13948*05 (Attestation TVA BTP)
     """
-    q = db.execute(text("SELECT * FROM quotes WHERE id = :id"), {"id": quote_id}).mappings().first()
+    q = db.execute(
+        text("SELECT * FROM quotes WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": quote_id, "tenant_id": tenant_id}
+    ).mappings().first()
     if not q:
-        raise HTTPException(status_code=404, detail="Devis introuvable")
+        raise HTTPException(status_code=404, detail="Devis introuvable ou accès non autorisé.")
 
-    client = db.execute(text("SELECT * FROM clients WHERE id = :id"), {"id": q["client_id"]}).mappings().first() or {}
-    comp = db.execute(text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"), {"t": q["tenant_id"]}).mappings().first() or {}
+    client = None
+    if q.get("client_id"):
+        client = db.execute(
+            text("SELECT * FROM clients WHERE id = :id AND tenant_id = :tenant_id"),
+            {"id": q["client_id"], "tenant_id": tenant_id}
+        ).mappings().first()
+    client_dict = {
+        "name": (client.get("name") if client else None) or "Client",
+        "email": (client.get("email") if client else None) or "client@artisanflow.fr",
+        "address": (client.get("address") if client else None) or "Adresse du chantier"
+    }
+
+    comp = db.execute(
+        text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
+        {"t": tenant_id}
+    ).mappings().first() or {}
 
     inv = db.execute(
-        text("SELECT * FROM invoices WHERE quote_id = :qid AND invoice_number NOT LIKE 'FAC-AC30-%' ORDER BY created_at DESC LIMIT 1"),
-        {"qid": quote_id}
+        text("SELECT * FROM invoices WHERE quote_id = :qid AND tenant_id = :tenant_id AND invoice_number NOT LIKE 'FAC-AC30-%' ORDER BY created_at DESC LIMIT 1"),
+        {"qid": quote_id, "tenant_id": tenant_id}
     ).mappings().first()
-
-    client_dict = {
-        "name": client.get("name") or "Client",
-        "email": client.get("email") or "client@artisanflow.fr",
-        "address": client.get("address") or "Adresse du chantier"
-    }
 
     attachments = []
     quote_num = q.get("quote_number") or q.get("number") or "DEVIS"

@@ -1,19 +1,29 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
-from sqlalchemy import text
-from typing import Optional, List, Dict, Any
-from pydantic import BaseModel
-from datetime import datetime, date
+"""
+ArtisanFlow AI - Routeur Rentabilité & Dépenses Fournisseurs (Profitability)
+Calcul du CA HT par client, suivi des coûts matériaux, analyse de santé des marges
+et scanner intelligent de factures grossistes BTP (Point.P, Rexel, Cedeo, Würth, etc.).
+Sécurisé multi-tenant avec validation de jeton JWT Supabase.
+"""
+
+import os
 import uuid
 import json
 import re
-from app.database import get_db
+from typing import Optional, List, Dict, Any
+from datetime import datetime, date
+from pydantic import BaseModel
 
-router = APIRouter(prefix="/profitability", tags=["Profitability"])
-DEFAULT_TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+from sqlalchemy import text
+
+from app.database import get_db
+from app.core.auth import get_current_tenant_id
+
+router = APIRouter(prefix="/profitability", tags=["Rentabilité & Dépenses"])
+
 
 class ExpenseCreate(BaseModel):
-    tenant_id: Optional[str] = None
     client_id: Optional[str] = None
     quote_id: Optional[str] = None
     supplier_name: str
@@ -23,17 +33,21 @@ class ExpenseCreate(BaseModel):
     vat_rate: Optional[float] = 20.0
     items_detail: Optional[List[Dict[str, Any]]] = []
 
+
 class InvoiceScanRequest(BaseModel):
     raw_text: Optional[str] = None
     supplier_hint: Optional[str] = None
 
+
 @router.get("/")
 def get_profitability(
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    active_tenant = tenant_id or DEFAULT_TENANT_ID
-
+    """
+    Calcule la rentabilité consolidée, la marge globale et le tableau de bord
+    des chantiers strictement pour le tenant authentifié.
+    """
     # 1. Factures / CA HT par client
     invoices_sql = text("""
         SELECT
@@ -48,7 +62,7 @@ def get_profitability(
         WHERE c.tenant_id = :t
         GROUP BY c.id, c.client_name, c.name, c.city
     """)
-    clients_ca = db.execute(invoices_sql, {"t": active_tenant}).mappings().all()
+    clients_ca = db.execute(invoices_sql, {"t": tenant_id}).mappings().all()
 
     # 2. Dépenses groupées par client
     expenses_sql = text("""
@@ -65,7 +79,7 @@ def get_profitability(
             "total": float(row["total_expenses_ht"]),
             "count": int(row["expense_count"])
         }
-        for row in db.execute(expenses_sql, {"t": active_tenant}).mappings().all()
+        for row in db.execute(expenses_sql, {"t": tenant_id}).mappings().all()
     }
 
     # 3. Liste détaillée des dernières dépenses
@@ -78,7 +92,7 @@ def get_profitability(
         LIMIT 20
     """)
     recent_expenses = []
-    for r in db.execute(recent_expenses_sql, {"t": active_tenant}).mappings().all():
+    for r in db.execute(recent_expenses_sql, {"t": tenant_id}).mappings().all():
         ht = float(r["total_ht"]) if r["total_ht"] else (float(r["amount_ht_cents"] or 0) / 100.0)
         ttc = float(r["total_ttc"]) if r["total_ttc"] else (float(r["amount_ttc_cents"] or 0) / 100.0)
         recent_expenses.append({
@@ -142,13 +156,14 @@ def get_profitability(
         "recent_expenses": recent_expenses
     }
 
+
 @router.post("/expense")
 def add_expense(
     payload: ExpenseCreate,
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    active_tenant = tenant_id or payload.tenant_id or DEFAULT_TENANT_ID
+    """Enregistre une facture fournisseur / dépense de matériaux pour le tenant."""
     new_id = str(uuid.uuid4())
     vat_rate = payload.vat_rate or 20.0
     amount_ht = float(payload.amount_ht)
@@ -167,7 +182,7 @@ def add_expense(
     """)
     db.execute(sql, {
         "id": new_id,
-        "tenant_id": active_tenant,
+        "tenant_id": tenant_id,
         "client_id": payload.client_id if payload.client_id else None,
         "quote_id": payload.quote_id if payload.quote_id else None,
         "supplier_name": payload.supplier_name,
@@ -189,6 +204,7 @@ def add_expense(
         "amount_ttc": amount_ttc,
         "message": f"Dépense fournisseur '{payload.supplier_name}' de {amount_ht:.2f} € HT enregistrée."
     }
+
 
 @router.post("/scan-invoice")
 def scan_supplier_invoice(payload: InvoiceScanRequest):

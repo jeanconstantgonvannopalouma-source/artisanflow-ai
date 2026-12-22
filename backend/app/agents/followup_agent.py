@@ -2,7 +2,7 @@
 import uuid
 from typing import Dict, Any
 from sqlalchemy.orm import Session
-from app.models import Reminder, ReminderLevel, ReminderStatus, Tenant, Invoice, Client
+from app.models import Reminder, ReminderStatus, Tenant, Invoice, Client
 
 logger = logging.getLogger(__name__)
 
@@ -39,14 +39,14 @@ def run_followup_agent(state: Dict[str, Any]) -> Dict[str, Any]:
     message_body = f"Bonjour {client_name},\n\nSauf erreur de notre part, nous n'avons pas encore recu le reglement de la facture {doc_num} d'un montant de {ttc:.2f} EUR TTC, arrivee a echeance le {due_date}.\n\nMerci de bien vouloir proceder a son reglement dans les meilleurs delais.\n\nCordialement,\n{company_name}"
 
     state["reminder_draft"] = message_body
-    state["reminder_status"] = ReminderStatus.brouillon.value
+    state["reminder_status"] = ReminderStatus.draft.value
 
     if invoice:
         reminder = Reminder(
             tenant_id=tenant_id,
             invoice_id=invoice.id,
-            level=ReminderLevel.R1,
-            status=ReminderStatus.brouillon,
+            level="R1",
+            status=ReminderStatus.draft,
             subject=subject,
             body=message_body,
             recipient_email=recipient_email,
@@ -59,3 +59,4 @@ def run_followup_agent(state: Dict[str, Any]) -> Dict[str, Any]:
         logger.info(f"Relance creee (ID: {reminder.id})")
 
     return state
+

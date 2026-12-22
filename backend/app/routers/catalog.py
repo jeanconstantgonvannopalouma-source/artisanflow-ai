@@ -1,14 +1,26 @@
-﻿from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response
-from sqlalchemy.orm import Session
-from sqlalchemy import text
-from typing import List, Optional
-from pydantic import BaseModel
-import uuid
+﻿"""
+ArtisanFlow AI - Routeur Catalogue & Bibliothèque d'Ouvrages
+Gestion des fournitures, matériaux, taux horaires et forfaits de pose BTP.
+Importation / Exportation CSV compatible Excel avec calcul des marges.
+Sécurisé multi-tenant avec validation de jeton JWT Supabase.
+"""
+
 import io
 import csv
-from app.database import get_db
+import uuid
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response, status
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+from sqlalchemy import text
 
-router = APIRouter(prefix="/catalog", tags=["Catalog"])
+from app.database import get_db
+from app.core.auth import get_current_tenant_id
+
+router = APIRouter(prefix="/catalog", tags=["Catalogue"])
+
+MAX_CSV_SIZE_BYTES = 5 * 1024 * 1024  # 5 Mo
+
 
 class CatalogItemCreate(BaseModel):
     reference: Optional[str] = None
@@ -20,23 +32,26 @@ class CatalogItemCreate(BaseModel):
     cost_ht: Optional[float] = 0.0
     vat_rate: Optional[float] = 10.0
 
+
 @router.get("/")
 def get_catalog_items(
-    tenant_id: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     q: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+    """
+    Récupère le catalogue d'articles du tenant connecté (+ articles modèles globaux si existants).
+    """
     query = """
         SELECT id, tenant_id, reference, title, description, category, unit,
                unit_price_ht, cost_ht, vat_rate, created_at
         FROM catalog_items
         WHERE (tenant_id = :tenant_id OR tenant_id IS NULL)
     """
-    params = {"tenant_id": active_tenant}
+    params = {"tenant_id": tenant_id}
 
-    if category and category != "ALL" and category != "all":
+    if category and category.upper() != "ALL":
         query += " AND category = :category"
         params["category"] = category
 
@@ -56,7 +71,7 @@ def get_catalog_items(
 
         items.append({
             "id": str(r["id"]),
-            "tenant_id": str(r["tenant_id"]) if r["tenant_id"] else active_tenant,
+            "tenant_id": str(r["tenant_id"]) if r["tenant_id"] else tenant_id,
             "reference": r["reference"] or "",
             "title": r["title"] or "",
             "description": r["description"] or "",
@@ -72,13 +87,14 @@ def get_catalog_items(
         })
     return items
 
+
 @router.post("/")
 def create_catalog_item(
     item: CatalogItemCreate,
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+    """Crée un article dans la bibliothèque personnelle du tenant authentifié."""
     item_id = str(uuid.uuid4())
     ref = item.reference or f"ART-{str(uuid.uuid4())[:6].upper()}"
 
@@ -88,7 +104,7 @@ def create_catalog_item(
     """
     db.execute(text(insert_sql), {
         "id": item_id,
-        "tenant_id": active_tenant,
+        "tenant_id": tenant_id,
         "reference": ref,
         "title": item.title,
         "description": item.description or "",
@@ -119,15 +135,21 @@ def create_catalog_item(
         "vat_rate": item.vat_rate
     }
 
+
 @router.post("/import-csv")
 async def import_catalog_csv(
     file: UploadFile = File(...),
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    """Importe un catalogue BTP depuis un fichier CSV."""
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+    """Importe un catalogue BTP depuis un fichier CSV dans l'espace de l'artisan."""
     content = await file.read()
+
+    if len(content) > MAX_CSV_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Le fichier CSV dépasse la limite maximale autorisée de 5 Mo."
+        )
 
     # Détection encodage
     try:
@@ -148,6 +170,9 @@ async def import_catalog_csv(
     """)
 
     for row in reader:
+        if imported_count >= 2000:
+            break  # Protection contre les fichiers géants
+
         # Normalisation des clés
         norm_row = {k.lower().strip().replace(" ", "_"): v for k, v in row.items() if k}
         
@@ -160,7 +185,6 @@ async def import_catalog_csv(
         cat = norm_row.get("category") or norm_row.get("categorie") or "Fournitures & Pose"
         unit = norm_row.get("unit") or norm_row.get("unite") or "u"
         
-        # Nettoyage prix
         def clean_float(val, default=0.0):
             if not val:
                 return default
@@ -175,7 +199,7 @@ async def import_catalog_csv(
 
         db.execute(insert_sql, {
             "id": str(uuid.uuid4()),
-            "tenant_id": active_tenant,
+            "tenant_id": tenant_id,
             "reference": ref.strip(),
             "title": title.strip(),
             "description": desc.strip(),
@@ -190,16 +214,16 @@ async def import_catalog_csv(
     db.commit()
     return {"status": "success", "imported_count": imported_count}
 
+
 @router.get("/export-csv")
 def export_catalog_csv(
-    tenant_id: Optional[str] = Query(None),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    """Exporte la bibliothèque d'ouvrages au format CSV compatible Excel."""
-    active_tenant = tenant_id or "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
+    """Exporte la bibliothèque d'ouvrages du tenant au format CSV compatible Excel."""
     rows = db.execute(
         text("SELECT reference, title, description, category, unit, unit_price_ht, cost_ht, vat_rate FROM catalog_items WHERE tenant_id = :t OR tenant_id IS NULL ORDER BY category, title"),
-        {"t": active_tenant}
+        {"t": tenant_id}
     ).mappings().all()
 
     output = io.StringIO()
@@ -225,8 +249,24 @@ def export_catalog_csv(
         headers={"Content-Disposition": "attachment; filename=catalogue_btp_artisanflow.csv"}
     )
 
+
 @router.delete("/{item_id}")
-def delete_catalog_item(item_id: str, db: Session = Depends(get_db)):
-    db.execute(text("DELETE FROM catalog_items WHERE id = :id"), {"id": item_id})
+def delete_catalog_item(
+    item_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    """Supprime un article (strictement limité aux articles appartenant au tenant)."""
+    result = db.execute(
+        text("DELETE FROM catalog_items WHERE id = :id AND tenant_id = :tenant_id"),
+        {"id": item_id, "tenant_id": tenant_id}
+    )
     db.commit()
+
+    if result.rowcount == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Article introuvable dans votre catalogue ou non autorisé à la suppression."
+        )
+
     return {"status": "success", "deleted_id": item_id}

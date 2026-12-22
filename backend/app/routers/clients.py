@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+﻿from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from uuid import UUID
@@ -7,9 +7,9 @@ from datetime import datetime
 from pydantic import BaseModel
 from app.database import get_db
 from app.models import Client, Invoice, Quote, Intervention
+from app.core.auth import get_current_tenant_id
 
 router = APIRouter(prefix="/clients", tags=["Clients 360"])
-DEFAULT_TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
 
 class ClientCreatePayload(BaseModel):
     name: str
@@ -48,33 +48,36 @@ def is_invoice_paid(inv) -> bool:
     return st in ["payee", "payée", "paid"]
 
 @router.get("/")
-def get_clients(tenant_id: Optional[str] = Query(None), search: Optional[str] = None, db: Session = Depends(get_db)):
-    active_tenant = tenant_id or DEFAULT_TENANT_ID
+def get_clients(
+    tenant_id: str = Depends(get_current_tenant_id),
+    search: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
     try:
-        query = db.query(Client).filter(Client.tenant_id == active_tenant, Client.is_archived == False)
+        query = db.query(Client).filter(Client.tenant_id == tenant_id, Client.is_archived == False)
+        if search:
+            query = query.filter(Client.name.ilike(f"%{search}%"))
         clients = query.order_by(desc(Client.created_at)).all()
     except Exception as e:
         print(f"Erreur SQL clients: {e}")
         return []
-
+    
     results = []
     for c in clients:
         c_name = c.name or c.company_name or f"{c.first_name or ''} {c.last_name or ''}".strip() or "Client Inconnu"
-
         try:
-            invoices = db.query(Invoice).filter(Invoice.client_id == c.id).all()
+            invoices = db.query(Invoice).filter(Invoice.client_id == c.id, Invoice.tenant_id == tenant_id).all()
         except Exception:
             invoices = []
-
+            
         try:
-            quotes = db.query(Quote).filter(Quote.client_id == c.id).all()
+            quotes = db.query(Quote).filter(Quote.client_id == c.id, Quote.tenant_id == tenant_id).all()
         except Exception:
             quotes = []
-
+            
         total_invoiced = 0.0
         total_paid = 0.0
         unpaid = 0.0
-
         for inv in invoices:
             amount = float(inv.total_ttc or (inv.amount_ttc_cents / 100.0 if inv.amount_ttc_cents else 0.0) or 0.0)
             total_invoiced += amount
@@ -82,7 +85,7 @@ def get_clients(tenant_id: Optional[str] = Query(None), search: Optional[str] = 
                 total_paid += amount
             else:
                 unpaid += amount
-
+                
         results.append({
             "id": str(c.id),
             "name": str(c_name),
@@ -108,20 +111,23 @@ def get_clients(tenant_id: Optional[str] = Query(None), search: Optional[str] = 
     return results
 
 @router.get("/{client_id}")
-def get_client_360(client_id: str, tenant_id: Optional[str] = Query(None), db: Session = Depends(get_db)):
-    active_tenant = tenant_id or DEFAULT_TENANT_ID
-    client = db.query(Client).filter(Client.id == client_id, Client.tenant_id == active_tenant).first()
+def get_client_360(
+    client_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    client = db.query(Client).filter(Client.id == client_id, Client.tenant_id == tenant_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client introuvable")
-
-    quotes = db.query(Quote).filter(Quote.client_id == client.id).order_by(desc(Quote.created_at)).all()
-    invoices = db.query(Invoice).filter(Invoice.client_id == client.id).order_by(desc(Invoice.created_at)).all()
-    interventions = db.query(Intervention).filter(Intervention.client_id == client.id).order_by(desc(Intervention.scheduled_date)).all()
-
+        
+    quotes = db.query(Quote).filter(Quote.client_id == client.id, Quote.tenant_id == tenant_id).order_by(desc(Quote.created_at)).all()
+    invoices = db.query(Invoice).filter(Invoice.client_id == client.id, Invoice.tenant_id == tenant_id).order_by(desc(Invoice.created_at)).all()
+    interventions = db.query(Intervention).filter(Intervention.client_id == client.id, Intervention.tenant_id == tenant_id).order_by(desc(Intervention.scheduled_date)).all()
+    
     total_invoiced = 0.0
     total_paid = 0.0
     unpaid = 0.0
-
+    
     serialized_invoices = []
     for inv in invoices:
         amount = float(inv.total_ttc or (inv.amount_ttc_cents / 100.0 if inv.amount_ttc_cents else 0.0) or 0.0)
@@ -140,7 +146,7 @@ def get_client_360(client_id: str, tenant_id: Optional[str] = Query(None), db: S
             "is_paid": paid,
             "status": inv.status
         })
-
+        
     serialized_quotes = []
     for q in quotes:
         amount = float(q.total_ttc or (q.amount_ttc_cents / 100.0 if q.amount_ttc_cents else 0.0) or 0.0)
@@ -152,7 +158,7 @@ def get_client_360(client_id: str, tenant_id: Optional[str] = Query(None), db: S
             "status": q.status,
             "signed_at": q.signed_at.isoformat() if q.signed_at else None
         })
-
+        
     serialized_interventions = []
     for it in interventions:
         serialized_interventions.append({
@@ -164,9 +170,8 @@ def get_client_360(client_id: str, tenant_id: Optional[str] = Query(None), db: S
             "status": it.status,
             "notes": it.notes
         })
-
+        
     c_name = client.name or client.company_name or f"{client.first_name or ''} {client.last_name or ''}".strip() or "Client Inconnu"
-
     return {
         "client": {
             "id": str(client.id),
@@ -199,10 +204,13 @@ def get_client_360(client_id: str, tenant_id: Optional[str] = Query(None), db: S
     }
 
 @router.post("/")
-def create_client(payload: ClientCreatePayload, tenant_id: Optional[str] = Query(None), db: Session = Depends(get_db)):
-    active_tenant = tenant_id or DEFAULT_TENANT_ID
+def create_client(
+    payload: ClientCreatePayload,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     new_client = Client(
-        tenant_id=active_tenant,
+        tenant_id=tenant_id,
         name=payload.name,
         client_type=payload.client_type or "particulier",
         first_name=payload.first_name,
@@ -223,11 +231,16 @@ def create_client(payload: ClientCreatePayload, tenant_id: Optional[str] = Query
     return {"status": "success", "client_id": str(new_client.id), "name": new_client.name}
 
 @router.put("/{client_id}")
-def update_client(client_id: str, payload: ClientUpdatePayload, db: Session = Depends(get_db)):
-    client = db.query(Client).filter(Client.id == client_id).first()
+def update_client(
+    client_id: str,
+    payload: ClientUpdatePayload,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    client = db.query(Client).filter(Client.id == client_id, Client.tenant_id == tenant_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client introuvable")
-
+        
     if payload.name is not None:
         client.name = payload.name
     if payload.client_type is not None:
@@ -254,17 +267,19 @@ def update_client(client_id: str, payload: ClientUpdatePayload, db: Session = De
         client.notes = payload.notes
     if payload.tags is not None:
         client.tags = payload.tags
-
     client.updated_at = datetime.utcnow()
     db.commit()
     return {"status": "success"}
 
 @router.delete("/{client_id}")
-def delete_client(client_id: str, db: Session = Depends(get_db)):
-    client = db.query(Client).filter(Client.id == client_id).first()
+def delete_client(
+    client_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    client = db.query(Client).filter(Client.id == client_id, Client.tenant_id == tenant_id).first()
     if not client:
         raise HTTPException(status_code=404, detail="Client introuvable")
-
     client.is_archived = True
     client.updated_at = datetime.utcnow()
     db.commit()
