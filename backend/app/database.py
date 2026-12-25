@@ -9,11 +9,11 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 backend_env = Path(__file__).resolve().parent.parent / ".env"
 root_env = Path(__file__).resolve().parent.parent.parent / ".env"
 if backend_env.exists():
-    load_dotenv(dotenv_path=backend_env)
+    load_dotenv(dotenv_path=backend_env, encoding="utf-8-sig")
 elif root_env.exists():
-    load_dotenv(dotenv_path=root_env)
+    load_dotenv(dotenv_path=root_env, encoding="utf-8-sig")
 else:
-    load_dotenv()
+    load_dotenv(encoding="utf-8-sig")
 
 DATABASE_URL = (
     os.getenv("DATABASE_URL")

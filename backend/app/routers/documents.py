@@ -87,6 +87,7 @@ def process_text_notes(
 @router.post("/process-file")
 @router.post("/process-document")
 @router.post("/process-image")
+@router.post("/upload")
 async def process_uploaded_document_or_photo(
     file: UploadFile = File(...),
     tenant_id: str = Depends(get_current_tenant_id),
@@ -167,4 +168,47 @@ async def process_uploaded_document_or_photo(
         }
 
     result["filename"] = file.filename
+    return result
+
+
+@router.post("/process-voice")
+async def process_voice_note(
+    file: UploadFile = File(...),
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    """
+    Traite un fichier audio WAV (note vocale enregistrée sur le smartphone).
+    Transcrit via SpeechRecognition, puis analysé avec le CEO Agent.
+    """
+    file_bytes = await file.read()
+    if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Le fichier dépasse la limite maximale autorisée de 25 Mo."
+        )
+
+    try:
+        from app.services.voice import transcribe_audio_bytes
+        raw_text = transcribe_audio_bytes(file_bytes, filename=file.filename or "audio.wav")
+    except ImportError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="SpeechRecognition n'est pas installé sur le serveur."
+        )
+
+    if not raw_text or len(raw_text.strip()) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Aucune parole intelligible détectée dans l'enregistrement audio."
+        )
+
+    catalog, company_info = get_tenant_catalog_and_settings(db, tenant_id)
+    result = ceo_agent.analyze_field_notes(raw_text, catalog, company_info)
+
+    if not result.get("items") and "error" in result:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=result["error"])
+
+    result["filename"] = file.filename
+    result["transcription"] = raw_text
     return result

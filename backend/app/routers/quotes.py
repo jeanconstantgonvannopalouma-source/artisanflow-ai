@@ -1,4 +1,4 @@
-﻿import os
+import os
 import json
 import uuid
 from datetime import datetime, timezone
@@ -338,34 +338,3 @@ def get_quote_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
-
-
-
-@router.get("/{quote_id}")
-def get_single_quote(
-    quote_id: str,
-    db: Session = Depends(get_db)
-):
-    q_row = db.execute(text("""
-        SELECT id, tenant_id, client_id, client_name, quote_number,
-               total_ht, total_tva, total_ttc, status, signed_at, items, created_at
-        FROM quotes
-        WHERE id = :quote_id
-    """), {"quote_id": quote_id}).mappings().first()
-    
-    if not q_row:
-        raise HTTPException(status_code=404, detail="Devis non trouvé")
-        
-    d = dict(q_row)
-    d["id"] = str(d["id"])
-    d["tenant_id"] = str(d["tenant_id"])
-    if d.get("client_id"):
-        d["client_id"] = str(d["client_id"])
-    if d.get("created_at"):
-        d["created_at"] = str(d["created_at"])
-    if isinstance(d.get("items"), str):
-        try:
-            d["items"] = json.loads(d["items"])
-        except Exception:
-            d["items"] = []
-    return d

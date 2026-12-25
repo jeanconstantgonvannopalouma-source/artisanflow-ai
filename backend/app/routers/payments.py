@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 from app.database import get_db
+from app.core.auth import get_current_tenant_id
 
 logger = logging.getLogger("artisanflow.payments")
 router = APIRouter(prefix="/payments", tags=["Paiements"])
@@ -32,7 +33,7 @@ class CheckoutRequest(BaseModel):
 
 
 @router.post("/create-checkout-session")
-def create_checkout_session(payload: CheckoutRequest, db: Session = Depends(get_db)):
+def create_checkout_session(payload: CheckoutRequest, tenant_id: str = Depends(get_current_tenant_id), db: Session = Depends(get_db)):
     """
     Génère une session Stripe Checkout pour régler une facture d'acompte (30%).
     Accessible publiquement par le client final signataire ou l'artisan.
@@ -42,10 +43,10 @@ def create_checkout_session(payload: CheckoutRequest, db: Session = Depends(get_
         SELECT i.id, i.invoice_number, i.total_ttc, i.tenant_id, i.status,
                c.name as client_name, c.email as client_email
         FROM invoices i
-        LEFT JOIN clients c ON i.client_id = c.id
-        WHERE i.id = :id
+        LEFT JOIN clients c ON i.client_id = c.id AND c.tenant_id = :tenant_id
+        WHERE i.id = :id AND i.tenant_id = :tenant_id
     """)
-    invoice = db.execute(inv_sql, {"id": payload.invoice_id}).mappings().first()
+    invoice = db.execute(inv_sql, {"id": payload.invoice_id, "tenant_id": tenant_id}).mappings().first()
     if not invoice:
         raise HTTPException(status_code=404, detail="Facture introuvable")
 
@@ -107,23 +108,23 @@ def create_checkout_session(payload: CheckoutRequest, db: Session = Depends(get_
 
 
 @router.post("/confirm-payment/{invoice_id}")
-def confirm_payment(invoice_id: str, db: Session = Depends(get_db)):
+def confirm_payment(invoice_id: str, tenant_id: str = Depends(get_current_tenant_id), db: Session = Depends(get_db)):
     """
     Valide l'encaissement d'une facture d'acompte suite au succès Stripe.
     Met à jour le statut en 'paid' et enregistre la date de paiement.
     """
-    check_sql = text("SELECT id, status, total_ttc, invoice_number FROM invoices WHERE id = :id")
-    inv = db.execute(check_sql, {"id": invoice_id}).mappings().first()
+    check_sql = text("SELECT id, status, total_ttc, invoice_number FROM invoices WHERE id = :id AND tenant_id = :tenant_id")
+    inv = db.execute(check_sql, {"id": invoice_id, "tenant_id": tenant_id}).mappings().first()
     if not inv:
         raise HTTPException(status_code=404, detail="Facture introuvable")
 
     now = datetime.now(timezone.utc)
     update_sql = text("""
-        UPDATE invoices 
+        UPDATE invoices
         SET status = 'paid', is_paid = true, amount_due_cents = 0, payment_date = :now, updated_at = :now
-        WHERE id = :id
+        WHERE id = :id AND tenant_id = :tenant_id
     """)
-    db.execute(update_sql, {"id": invoice_id, "now": now})
+    db.execute(update_sql, {"id": invoice_id, "now": now, "tenant_id": tenant_id})
     db.commit()
 
     return {
@@ -135,6 +136,10 @@ def confirm_payment(invoice_id: str, db: Session = Depends(get_db)):
     }
 
 
+def _is_production() -> bool:
+    return os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
+
+
 @router.post("/webhook")
 async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     """
@@ -143,20 +148,20 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     """
     payload = await request.body()
     sig_header = request.headers.get("stripe-signature")
-
     event = None
 
-    if STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and sig_header:
+    if _is_production():
+        if not STRIPE_WEBHOOK_SECRET:
+            raise HTTPException(status_code=500, detail="Webhook Stripe non configuré (STRIPE_WEBHOOK_SECRET manquant)")
+        if not sig_header:
+            raise HTTPException(status_code=400, detail="Header 'stripe-signature' manquant")
         try:
             import stripe
-            event = stripe.Webhook.construct_event(
-                payload, sig_header, STRIPE_WEBHOOK_SECRET
-            )
+            event = stripe.Webhook.construct_event(payload, sig_header, STRIPE_WEBHOOK_SECRET)
         except Exception as e:
             logger.error(f"Échec vérification signature Webhook Stripe : {e}")
             raise HTTPException(status_code=400, detail=f"Webhook signature verification failed: {e}")
     else:
-        # Traitement direct du JSON si test sans clé webhook
         try:
             event = json.loads(payload.decode("utf-8"))
         except Exception:
@@ -167,18 +172,30 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     if event_type == "checkout.session.completed":
         session_data = event.get("data", {}).get("object", {})
         invoice_id = session_data.get("metadata", {}).get("invoice_id") or session_data.get("client_reference_id")
-        
+
         if invoice_id:
             now = datetime.now(timezone.utc)
-            db.execute(
-                text("""
-                    UPDATE invoices 
-                    SET status = 'paid', is_paid = true, amount_due_cents = 0, payment_date = :now, updated_at = :now
-                    WHERE id = :id
-                """),
-                {"id": invoice_id, "now": now}
-            )
-            db.commit()
-            logger.info(f"[STRIPE WEBHOOK] Facture {invoice_id} marquée 'paid' avec succès.")
+            tenant_id = (session_data.get("metadata") or {}).get("tenant_id")
+            if not tenant_id:
+                inv_row = db.execute(
+                    text("SELECT tenant_id FROM invoices WHERE id = :id"),
+                    {"id": invoice_id}
+                ).mappings().first()
+                if inv_row:
+                    tenant_id = inv_row["tenant_id"]
+
+            if tenant_id:
+                db.execute(
+                    text("""
+                        UPDATE invoices
+                        SET status = 'paid', is_paid = true, amount_due_cents = 0, payment_date = :now, updated_at = :now
+                        WHERE id = :id AND tenant_id = :tenant_id
+                    """),
+                    {"id": invoice_id, "tenant_id": tenant_id, "now": now}
+                )
+                db.commit()
+                logger.info(f"[STRIPE WEBHOOK] Facture {invoice_id} marquée 'paid' avec succès.")
+            else:
+                logger.warning(f"[STRIPE WEBHOOK] Tenant introuvable pour la facture {invoice_id}, mise à jour ignorée.")
 
     return {"status": "success", "event": event_type}
