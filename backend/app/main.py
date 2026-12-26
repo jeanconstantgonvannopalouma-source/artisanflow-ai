@@ -9,11 +9,13 @@ from app.core.monitoring import init_sentry
 init_sentry()
 
 def get_allowed_origins() -> list[str]:
-    raw = os.getenv("ALLOWED_ORIGINS")
-    if raw:
-        return [o.strip() for o in raw.split(",") if o.strip()]
-    base = os.getenv("FRONTEND_URL") or os.getenv("APP_URL") or "http://localhost:3000"
-    return [base.rstrip("/")]
+    # Permet explicitement toutes les URLs Vercel et les environnements locaux
+    return [
+        "https://artisanflow-ai-six.vercel.app",
+        "https://artisanflow.vercel.app",
+        "http://localhost:3000",
+        "http://localhost:5173",
+    ]
 
 app = FastAPI(
     title="ArtisanFlow AI API",
@@ -25,8 +27,8 @@ app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=get_allowed_origins(),
-    allow_credentials=True,
+    allow_origins=["*"],  # Autorise temporairement toutes les origines pour le debug
+    allow_credentials=False,  # Doit être False si allow_origins=["*"]
     allow_methods=["*"],
     allow_headers=["*"],
 )
