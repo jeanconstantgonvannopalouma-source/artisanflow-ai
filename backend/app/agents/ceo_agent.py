@@ -1,10 +1,10 @@
-﻿import re
+import re
 from typing import List, Dict, Any
 
 class CEOAgent:
-    """Agent orchestrateur intelligent BTP avec tolerance phonetique et fautes de frappe"""
+    """Agent orchestrateur intelligent BTP avec tolérance phonétique et fautes de frappe"""
 
-    def analyze_field_notes(self, text_input: str, catalog_items: List[Dict[str, Any]] = None, company_info: Any = None, **kwargs) -> Dict[str, Any]:
+    def analyze_field_notes(self, text_input: str, catalog_items: List[Dict[str, Any]] = None) -> Dict[str, Any]:
         if not text_input or len(text_input.strip()) < 3:
             return {"error": "Texte trop court"}
 
@@ -13,7 +13,7 @@ class CEOAgent:
 
         # 1. Extraction intelligente du nom de client
         client_name = "Client Particulier"
-        client_match = re.search(r"(?:chez|client|madame|monsieur|m\.|mme|pour|de)\s+([a-zA-Z\u00C0-\u00FF]+(?:\s+[a-zA-Z\u00C0-\u00FF]+)?)", clean_text, re.IGNORECASE)
+        client_match = re.search(r"(?:chez|client|madame|monsieur|m\.|mme|pour|de)\s+([A-ZÀ-ÿa-z]+(?:\s+[A-ZÀ-ÿa-z]+)?)", clean_text, re.IGNORECASE)
         if client_match:
             cand = client_match.group(1).strip()
             # Ignorer les mots d'action comme "remplacer", "faire", "tout"
@@ -22,11 +22,11 @@ class CEOAgent:
 
         # 2. Extraction d'adresse
         address = ""
-        address_match = re.search(r"(?:au|Ã |rue|avenue|boulevard|allee|impasse|chemin)\s+([0-9]{1,4}\s+(?:rue|avenue|bd|allee|impasse)?\s*[A-Z\u00C0-\u00FFa-z'\-]+(?:\s+[A-Z\u00C0-\u00FFa-z'\-]+)?)", clean_text, re.IGNORECASE)
+        address_match = re.search(r"(?:au|à|rue|avenue|boulevard|allée|impasse|chemin)\s+([0-9]{1,4}\s+(?:rue|avenue|bd|allée|impasse)?\s*[A-ZÀ-ÿa-z'\-]+(?:\s+[A-ZÀ-ÿa-z'\-]+)?)", clean_text, re.IGNORECASE)
         if address_match:
             address = address_match.group(0).strip()
 
-        # 3. Mappage tolerant aux fautes avec le Catalogue
+        # 3. Mappage tolérant aux fautes avec le Catalogue
         detected_items = []
         if catalog_items:
             for item in catalog_items:
@@ -34,26 +34,26 @@ class CEOAgent:
                 matched = False
                 qty = 1.0
 
-                # Detection Chauffe-eau / Ballon (avec fautes: chauf eau, chaufe, atlantic, cumulus, steatite...)
+                # Détection Chauffe-eau / Ballon (avec fautes: chauf eau, chaufe, atlantic, cumulus, stéatite...)
                 if any(w in t_lower for w in ["chauffe-eau", "ballon"]):
-                    if any(w in lower for w in ["chauf eau", "chaufe eau", "chauffe-eau", "chauffe eau", "ballon", "cumulus", "atlantic", "steatite"]):
+                    if any(w in lower for w in ["chauf eau", "chaufe eau", "chauffe-eau", "chauffe eau", "ballon", "cumulus", "atlantic", "stéatite"]):
                         matched = True
 
-                # Detection Groupe de securite
-                elif "groupe de securite" in t_lower:
-                    if any(w in lower for w in ["groupe de securite", "groupe securite", "groupe", "siphon"]):
+                # Détection Groupe de sécurité
+                elif "groupe de sécurité" in t_lower:
+                    if any(w in lower for w in ["groupe de sécurité", "groupe sécurité", "groupe", "siphon"]):
                         matched = True
 
-                # Detection Electricite / Circuit / Tableau
-                elif any(w in t_lower for w in ["electrique", "tableau", "circuit"]):
-                    if any(w in lower for w in ["electric", "electrique", "circuit", "tableau", "disjoncteur"]):
+                # Détection Électricité / Circuit / Tableau
+                elif any(w in t_lower for w in ["électrique", "tableau", "circuit"]):
+                    if any(w in lower for w in ["electric", "électrique", "circuit", "tableau", "disjoncteur"]):
                         matched = True
 
-                # Detection Main d'Å“uvre
-                elif any(w in t_lower for w in ["main d'Å“uvre", "main d'oeuvre", "pose"]):
-                    if any(w in lower for w in ["main d'oeuvre", "main d'Å“uvre", "heure", "h de", "pose"]):
+                # Détection Main d'œuvre
+                elif any(w in t_lower for w in ["main d'œuvre", "main d'oeuvre", "pose"]):
+                    if any(w in lower for w in ["main d'oeuvre", "main d'œuvre", "heure", "h de", "pose"]):
                         matched = True
-                        # Detection de la quantite d'heures (ex: 3 H, 2 heures, etc.)
+                        # Détection de la quantité d'heures (ex: 3 H, 2 heures, etc.)
                         h_match = re.search(r"([0-9]+)\s*(?:h|heures?)\s*(?:de\s+main)?", lower)
                         if h_match:
                             try:
@@ -61,19 +61,19 @@ class CEOAgent:
                             except Exception:
                                 qty = 1.0
 
-                # Detection Recherche de fuite
+                # Détection Recherche de fuite
                 elif "fuite" in t_lower:
-                    if any(w in lower for w in ["fuite", "camera", "infrarouge", "degat"]):
+                    if any(w in lower for w in ["fuite", "caméra", "infrarouge", "dégât"]):
                         matched = True
 
-                # Detection Robinetterie / Mitigeur
+                # Détection Robinetterie / Mitigeur
                 elif any(w in t_lower for w in ["robinet", "mitigeur"]):
-                    if any(w in lower for w in ["robinet", "mitigeur", "grohe", "evier", "lavabo"]):
+                    if any(w in lower for w in ["robinet", "mitigeur", "grohe", "évier", "lavabo"]):
                         matched = True
 
-                # Detection Debouchage
-                elif "debouchage" in t_lower:
-                    if any(w in lower for w in ["debouchage", "debouchage", "furet", "engorg"]):
+                # Détection Débouchage
+                elif "débouchage" in t_lower:
+                    if any(w in lower for w in ["débouchage", "debouchage", "furet", "engorg"]):
                         matched = True
 
                 if matched:
@@ -92,7 +92,7 @@ class CEOAgent:
                         "line_total_ht": round(qty * unit_p, 2)
                     })
 
-        # Dedoublonnage
+        # Dédoublonnage
         unique_items = []
         seen = set()
         for it in detected_items:
@@ -100,11 +100,11 @@ class CEOAgent:
                 seen.add(it["title"])
                 unique_items.append(it)
 
-        # Si rien n'a ete trouve, ajouter forfait
+        # Si rien n'a été trouvé, ajouter forfait
         if not unique_items:
             unique_items.append({
                 "reference": "PREST-FORFAIT",
-                "title": "Travaux et reparations sur site",
+                "title": "Travaux et réparations sur site",
                 "description": clean_text,
                 "unit": "forfait",
                 "quantity": 1.0,
@@ -133,6 +133,5 @@ class CEOAgent:
             "estimated_cost_ht": round(total_cost, 2),
             "estimated_margin_euro": round(margin_euro, 2),
             "estimated_margin_rate": margin_rate,
-            "summary": f"{len(unique_items)} prestation(s) pour {client_name} - {total_ttc:.2f} â‚¬ TTC"
+            "summary": f"{len(unique_items)} prestation(s) pour {client_name} - {total_ttc:.2f} € TTC"
         }
-

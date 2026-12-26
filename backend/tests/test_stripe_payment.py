@@ -69,7 +69,7 @@ def test_stripe_payment_flow():
             success_url="http://localhost:3000/sign/success",
             cancel_url="http://localhost:3000"
         )
-        session_res = create_checkout_session(req, db)
+        session_res = create_checkout_session(req, tenant_id=TENANT_ID, db=db)
         
         assert "checkout_url" in session_res, "L'URL de checkout doit être renvoyée"
         assert "session_id" in session_res, "Le session_id doit être renvoyé"
@@ -78,7 +78,7 @@ def test_stripe_payment_flow():
 
         # 4. Confirmation du paiement
         print("[3/3] 💰 Confirmation de l'encaissement...")
-        conf_res = confirm_payment(test_invoice_id, db)
+        conf_res = confirm_payment(invoice_id=test_invoice_id, db=db, tenant_id=TENANT_ID)
         assert conf_res["success"] is True
         assert conf_res["status"] == "paid"
         print(f"      ✅ Statut mis à jour : {conf_res['status']}")
