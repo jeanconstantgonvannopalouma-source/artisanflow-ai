@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, Clock, MapPin, Phone, CheckCircle2, AlertCircle, Wrench, Navigation, PlusCircle, X, ShieldAlert } from 'lucide-react';
-import axios from 'axios';
+import { api, API_BASE } from '@/services/api';
 
 const TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
-import { API_BASE } from '@/services/api';
+
 interface Intervention {
   id: string;
   client_name: string;
@@ -33,7 +33,7 @@ export default function InterventionsSchedule() {
 
   const fetchInterventions = async () => {
     try {
-      const res = await axios.get(`${API_BASE}/interventions/?tenant_id=${TENANT_ID}`);
+      const res = await api.get(`/interventions/?tenant_id=${TENANT_ID}`);
       setInterventions(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
       console.error("Erreur chargement interventions:", e);
@@ -51,7 +51,7 @@ export default function InterventionsSchedule() {
 
   const handleUpdateStatus = async (id: string, newStatus: string) => {
     try {
-      await axios.patch(`${API_BASE}/interventions/${id}/status?status=${newStatus}`);
+      await api.patch(`/interventions/${id}/status?status=${newStatus}`);
       fetchInterventions();
       window.dispatchEvent(new Event('refreshDashboard'));
     } catch (e) {
@@ -64,7 +64,7 @@ export default function InterventionsSchedule() {
     if (!clientName || !title) return;
     setSubmitting(true);
     try {
-      await axios.post(`${API_BASE}/interventions/`, {
+      await api.post(`/interventions/`, {
         tenant_id: TENANT_ID,
         client_name: clientName,
         client_phone: clientPhone,
@@ -84,6 +84,7 @@ export default function InterventionsSchedule() {
       window.dispatchEvent(new Event('refreshDashboard'));
     } catch (e) {
       console.error("Erreur creation intervention:", e);
+      alert("Erreur lors de la création de l'intervention. Vérifiez les champs saisis.");
     } finally {
       setSubmitting(false);
     }

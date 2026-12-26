@@ -1,8 +1,10 @@
 ﻿"use client";
 import React, { useState } from "react";
 import Link from "next/link";
-import { Wrench, Settings, LayoutDashboard, Calendar, Users, HardHat } from "lucide-react";
+import { Wrench, Settings, LayoutDashboard, Calendar, Users, LogOut } from "lucide-react";
 import CompanySettingsModal from "./CompanySettings";
+import { createClient } from "@/lib/supabase/client";
+import { useRouter } from "next/navigation";
 
 interface HeaderProps {
   tenantId?: string;
@@ -13,12 +15,23 @@ interface HeaderProps {
 
 export default function Header({ tenantId, activeTab, onTabChange, onOpenSettings }: HeaderProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const router = useRouter();
 
   const handleOpenSettings = () => {
     if (onOpenSettings) {
       onOpenSettings();
     } else {
       setSettingsOpen(true);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+      router.push("/login");
+    } catch {
+      router.push("/login");
     }
   };
 
@@ -88,15 +101,25 @@ export default function Header({ tenantId, activeTab, onTabChange, onOpenSetting
             </nav>
           )}
 
-          {/* Actions Droite : Paramètres & Statut IA */}
-          <div className="flex items-center gap-3">
+          {/* Actions Droite : Paramètres, Déconnexion & Statut IA */}
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={handleOpenSettings}
               className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition shadow-xs"
             >
               <Settings className="w-4 h-4 text-slate-500" />
-              <span className="hidden sm:inline">Paramètres & Tarifs</span>
+              <span className="hidden sm:inline">Paramètres</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title="Se déconnecter"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 transition border border-rose-200/80 shadow-xs"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Déconnexion</span>
             </button>
 
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-xs">
