@@ -47,54 +47,50 @@ def verify_supabase_jwt(token: str) -> dict:
 
 def get_current_tenant_id(
     authorization: Optional[str] = Header(None),
+    tenant_id_query: Optional[str] = Header(None, alias="X-Tenant-ID"),
     db: Session = Depends(get_db)
 ) -> str:
     """
-    Dépendance FastAPI principale :
-    1. Si un Bearer JWT est présent, valide et extrait le tenant_id de l'artisan.
-    2. Garantit qu'un artisan ne peut JAMAIS usurper les données d'un autre.
-    3. Permet le fallback contrôlé en mode DEV si aucun token n'est fourni.
+    Dépendance FastAPI principale (mode Freemium & Authentifié) :
+    1. Si un Bearer JWT valide est présent, extrait le tenant_id de l'artisan connecté.
+    2. Si aucun JWT n'est présent (visiteur anonyme en mode freemium), autorise
+       l'utilisation via le tenant par défaut (Sandbox / Anonyme).
     """
     if authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ")[1].strip()
-        payload = verify_supabase_jwt(token)
-        
-        # 1. Chercher tenant_id dans les claims personnalisés du JWT
-        user_metadata = payload.get("user_metadata", {})
-        app_metadata = payload.get("app_metadata", {})
-        
-        tenant_id = (
-            user_metadata.get("tenant_id")
-            or app_metadata.get("tenant_id")
-            or payload.get("tenant_id")
-        )
-        
-        # 2. Si pas dans le JWT, chercher l'association user_id -> tenant_id en base
-        user_id = payload.get("sub")
-        if not tenant_id and user_id:
-            try:
-                row = db.execute(
-                    text("SELECT tenant_id FROM user_profiles WHERE id = :uid OR user_id = :uid LIMIT 1"),
-                    {"uid": user_id}
-                ).mappings().first()
-                if row and row.get("tenant_id"):
-                    tenant_id = str(row["tenant_id"])
-            except Exception:
-                pass
-                
-        # 3. Si toujours non résolu, utiliser le sub du user comme tenant_id propre
-        if not tenant_id and user_id:
-            tenant_id = str(user_id)
-            
-        if tenant_id:
-            return tenant_id
+        try:
+            token = authorization.split(" ")[1].strip()
+            # Si le token est un token factice ou de test anonyme, on bascule direct sur le tenant par défaut
+            if token and token != "undefined" and token != "null" and len(token) > 20:
+                payload = verify_supabase_jwt(token)
 
-    # Fallback pour le développement local uniquement
-    if settings.DEBUG or os.getenv("ENVIRONMENT") != "production":
-        return DEFAULT_DEV_TENANT
+                user_metadata = payload.get("user_metadata", {})
+                app_metadata = payload.get("app_metadata", {})
 
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authentification requise pour accéder à cet espace artisan.",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+                tenant_id = (
+                    user_metadata.get("tenant_id")
+                    or app_metadata.get("tenant_id")
+                    or payload.get("tenant_id")
+                )
+
+                user_id = payload.get("sub")
+                if not tenant_id and user_id:
+                    try:
+                        row = db.execute(
+                            text("SELECT tenant_id FROM user_profiles WHERE id = :uid OR user_id = :uid LIMIT 1"),
+                            {"uid": user_id}
+                        ).mappings().first()
+                        if row and row.get("tenant_id"):
+                            tenant_id = str(row["tenant_id"])
+                    except Exception:
+                        pass
+
+                if not tenant_id and user_id:
+                    tenant_id = str(user_id)
+
+                if tenant_id:
+                    return tenant_id
+        except Exception as e:
+            logger.warning(f"Échec décodage token, passage en mode anonyme/sandbox : {e}")
+
+    # Mode Freemium / Anonyme / Sandbox : Utilisation du tenant par défaut pour tester l'IA sans friction
+    return DEFAULT_DEV_TENANT
