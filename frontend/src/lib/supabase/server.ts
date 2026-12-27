@@ -4,12 +4,8 @@ import { cookies } from "next/headers";
 export async function createClient() {
   const cookieStore = await cookies();
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-
-  if (!supabaseUrl || !supabaseKey) {
-    throw new Error("Configuration Supabase manquante.");
-  }
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
+  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-key";
 
   return createServerClient(
     supabaseUrl,
@@ -26,10 +22,7 @@ export async function createClient() {
               cookieStore.set(name, value, options);
             });
           } catch {
-            // Les Server Components ne peuvent pas toujours
-            // modifier les cookies.
-            // Le renouvellement sera gere par la couche
-            // de session Next.js.
+            // Ignored
           }
         },
       },
