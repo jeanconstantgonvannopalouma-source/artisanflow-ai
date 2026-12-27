@@ -32,7 +32,7 @@ export default function LoginPage() {
         throw authError;
       }
 
-      router.replace("/");
+      router.replace("/workspace");
       router.refresh();
     } catch {
       setError(
@@ -132,17 +132,16 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-6 text-center text-sm space-y-3">
-          <p>
-            <Link href="/forgot-password" className="text-blue-600 hover:underline">
-              Mot de passe oublié ?
-            </Link>
-          </p>
-
+        <div className="mt-6 text-center text-sm space-y-2">
           <p className="text-slate-500">
             Pas encore de compte ?{" "}
             <Link href="/register" className="text-blue-600 font-bold hover:underline">
               Créer un compte
+            </Link>
+          </p>
+          <p>
+            <Link href="/" className="text-slate-400 hover:text-slate-600 text-xs">
+              &larr; Retour à l'accueil
             </Link>
           </p>
         </div>

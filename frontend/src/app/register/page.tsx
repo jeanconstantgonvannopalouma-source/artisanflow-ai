@@ -23,13 +23,14 @@ export default function RegisterPage() {
     try {
       const supabase = createClient();
 
-      const { error: authError } = await supabase.auth.signUp({
+      const { data, error: authError } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
           data: {
             full_name: fullName.trim(),
           },
+          emailRedirectTo: `${window.location.origin}/workspace`,
         },
       });
 
@@ -37,7 +38,8 @@ export default function RegisterPage() {
         throw authError;
       }
 
-      router.replace("/");
+      // Si Supabase renvoie une session directe ou nécessite une confirmation
+      router.replace("/workspace");
       router.refresh();
     } catch (err: any) {
       setError(
@@ -163,11 +165,16 @@ export default function RegisterPage() {
           </button>
         </form>
 
-        <div className="mt-6 text-center text-sm">
+        <div className="mt-6 text-center text-sm space-y-2">
           <p className="text-slate-500">
             Déjà un compte ?{" "}
             <Link href="/login" className="text-blue-600 font-bold hover:underline">
               Se connecter
+            </Link>
+          </p>
+          <p>
+            <Link href="/" className="text-slate-400 hover:text-slate-600 text-xs">
+              &larr; Retour à l'accueil
             </Link>
           </p>
         </div>
