@@ -1,9 +1,15 @@
 "use client";
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Wrench, Sparkles, ShieldCheck, ArrowRight, Zap, FileText, Calendar, Users, CheckCircle2 } from 'lucide-react';
 
 export default function LandingPage() {
+  const [currentYear, setCurrentYear] = useState(2026);
+
+  useEffect(() => {
+    setCurrentYear(new Date().getFullYear());
+  }, []);
+
   return (
     <div className="min-h-screen bg-slate-900 text-white font-sans selection:bg-blue-600 selection:text-white">
       {/* Header */}
@@ -113,7 +119,7 @@ export default function LandingPage() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800 py-8 text-center text-xs text-slate-500">
-        <p>&copy; {new Date().getFullYear()} ArtisanFlow AI. Tous droits réservés. L'outil ultime des artisans du BTP.</p>
+        <p>&copy; {currentYear} ArtisanFlow AI. Tous droits réservés. L'outil ultime des artisans du BTP.</p>
       </footer>
     </div>
   );
