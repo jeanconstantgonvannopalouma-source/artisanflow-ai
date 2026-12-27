@@ -23,22 +23,21 @@ export default function RegisterPage() {
     try {
       const supabase = createClient();
 
+      // Appel sans options superflues pour éviter l'erreur de chemin de redirection invalide côté Supabase
       const { data, error: authError } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
           data: {
             full_name: fullName.trim(),
-          },
-          emailRedirectTo: `${window.location.origin}/workspace`,
-        },
+          }
+        }
       });
 
       if (authError) {
         throw authError;
       }
 
-      // Si Supabase renvoie une session directe ou nécessite une confirmation
       router.replace("/workspace");
       router.refresh();
     } catch (err: any) {
