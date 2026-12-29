@@ -51,7 +51,6 @@ export function RemindersToggle({
   return (
     <div className="inline-flex items-center justify-between gap-3 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg shadow-sm">
       <div className="flex items-center gap-2">
-        {/* Pastille visuelle d'état */}
         <span
           className={`w-2.5 h-2.5 rounded-full ${
             enabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
@@ -67,7 +66,6 @@ export function RemindersToggle({
         </div>
       </div>
 
-      {/* Bouton switch / action */}
       <button
         type="button"
         onClick={handleToggle}
