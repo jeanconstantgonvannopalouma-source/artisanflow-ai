@@ -1,4 +1,4 @@
-import os
+﻿import os
 import json
 import uuid
 from datetime import datetime, timezone
@@ -9,6 +9,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from app.database import get_db
 from app.services.pdf_generator import generate_quote_pdf
+
+# Import résilient de get_current_tenant_id
+try:
+    from app.auth import get_current_tenant_id
+except (ImportError, AttributeError):
+    try:
+        from app.dependencies import get_current_tenant_id
+    except (ImportError, AttributeError):
+        from app.database import get_current_tenant_id
 
 router = APIRouter(prefix="/quotes", tags=["quotes"])
 
