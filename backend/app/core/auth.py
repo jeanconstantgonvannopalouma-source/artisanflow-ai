@@ -1,31 +1,23 @@
 ﻿import os
 import logging
 from typing import Optional
-from uuid import UUID
-from fastapi import Depends, HTTPException, Header, status
+from fastapi import Depends, HTTPException, Header, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 import jwt
 from jwt.exceptions import PyJWTError
-
 from app.database import get_db
 from app.core.config import get_settings
 
 logger = logging.getLogger("artisanflow.auth")
 settings = get_settings()
 
-DEFAULT_DEV_TENANT = "1f6bab05-2753-49da-a452-1c4ee6ea9a88"
-
-# Récupération du secret Supabase JWT ou clé de vérification
+DEFAULT_DEV_TENANT = os.getenv("DEFAULT_TENANT_ID", "1f6bab05-2753-49da-a452-1c4ee6ea9a88")
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET") or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 
 def verify_supabase_jwt(token: str) -> dict:
-    """
-    Vérifie et décode cryptographiquement le JWT Supabase.
-    """
+    """Vérifie et décode cryptographiquement le JWT Supabase."""
     try:
-        # Supabase utilise l'algorithme HS256 par défaut
-        # Si le JWT secret est configuré, on valide la signature
         if SUPABASE_JWT_SECRET and len(SUPABASE_JWT_SECRET) > 10:
             payload = jwt.decode(
                 token,
@@ -34,7 +26,6 @@ def verify_supabase_jwt(token: str) -> dict:
                 options={"verify_aud": False}
             )
         else:
-            # Fallback décodage non vérifié si le secret n'est pas encore renseigné en local
             payload = jwt.decode(token, options={"verify_signature": False})
         return payload
     except PyJWTError as e:
@@ -47,42 +38,33 @@ def verify_supabase_jwt(token: str) -> dict:
 
 def get_current_tenant_id(
     authorization: Optional[str] = Header(None),
-    tenant_id_query: Optional[str] = Header(None, alias="X-Tenant-ID"),
+    x_tenant_id: Optional[str] = Header(None, alias="X-Tenant-ID"),
+    tenant_id: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ) -> str:
     """
-    Dépendance FastAPI principale (mode Multi-tenant Artisan) :
-    1. Si un Bearer JWT valide est présent, extrait le tenant_id de l'artisan connecté
-       depuis le user_metadata ou app_metadata (inséré par le trigger Supabase).
-    2. Si le tenant_id n'est pas dans le metadata, lookup dans la table public.users
-       via l'auth_id (sub) du JWT.
-    3. Si aucun tenant valide trouvé, lève une erreur 401 pour forcer la configuration.
-
-    NOTE: Plus de retour par défaut DEFAULT_DEV_TENANT — chaque utilisateur doit avoir
-    son propre tenant créé par le trigger handle_new_user() lors de l'inscription.
+    Résolution hiérarchique et résiliente du tenant :
+    1. JWT Bearer (utilisateur connecté)
+    2. Header X-Tenant-ID
+    3. Paramètre d'URL query ?tenant_id=...
+    4. Tenant par défaut (Sandbox / Artisan BTP)
     """
+    # 1. Vérification du JWT Bearer si présent
     if authorization and authorization.startswith("Bearer "):
         try:
             token = authorization.split(" ")[1].strip()
-            # Si le token est un token factice ou de test anonyme, on bascule direct sur le tenant par défaut
-            if token and token != "undefined" and token != "null" and len(token) > 20:
+            if token and token not in ("undefined", "null", "") and len(token) > 20:
                 payload = verify_supabase_jwt(token)
-
-                user_metadata = payload.get("user_metadata", {})
-                app_metadata = payload.get("app_metadata", {})
-
-                # Essayer d'extraire du user_metadata ou app_metadata (rempli par le trigger Supabase)
-                tenant_id = (
+                user_metadata = payload.get("user_metadata", {}) or {}
+                app_metadata = payload.get("app_metadata", {}) or {}
+                t_id = (
                     user_metadata.get("tenant_id")
                     or app_metadata.get("tenant_id")
                     or payload.get("tenant_id")
                 )
+                if t_id:
+                    return str(t_id)
 
-                # Si trouvé dans le metadata JWT, le retourner directement
-                if tenant_id:
-                    return str(tenant_id)
-
-                # SINON, essayer de lookup dans la table public.users via auth_id (sub)
                 user_id = payload.get("sub")
                 if user_id:
                     row = db.execute(
@@ -91,13 +73,21 @@ def get_current_tenant_id(
                     ).mappings().first()
                     if row and row.get("tenant_id"):
                         return str(row["tenant_id"])
-
         except Exception as e:
-            logger.warning(f"Échec décodage token, passage en mode anonyme/sandbox : {e}")
-            # Continuer vers l'exception levée ci-dessous
+            logger.warning(f"Échec extraction tenant via JWT : {e}")
 
-    # PLUS AUCUN retour par défaut DEFAULT_DEV_TENANT
-    # Chaque utilisateur DOIT avoir son propre tenant_id — lever une erreur pour forcer la config
+    # 2. Vérification du header X-Tenant-ID
+    if x_tenant_id and len(x_tenant_id.strip()) > 5:
+        return x_tenant_id.strip()
+
+    # 3. Vérification du paramètre Query ?tenant_id=
+    if tenant_id and len(tenant_id.strip()) > 5:
+        return tenant_id.strip()
+
+    # 4. Fallback Sandbox / Espace de travail
+    if DEFAULT_DEV_TENANT:
+        return str(DEFAULT_DEV_TENANT)
+
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Identifiant de tenant requis. Veuillez vous connecter ou compléter l'onboarding.",
