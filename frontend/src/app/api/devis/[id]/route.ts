@@ -7,12 +7,14 @@ const supabaseAdmin = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
+/* eslint-disable @typescript-eslint/no-unused-vars */
 // 1. Récupérer les informations du devis pour le client
 export async function GET(
   request: Request,
   { params }: { params: { id: string } }
 ) {
   const quoteId = params.id;
+/* eslint-enable @typescript-eslint/no-unused-vars */
 
   const { data: quote, error } = await supabaseAdmin
     .from('quotes')
@@ -45,11 +47,13 @@ export async function GET(
 }
 
 // 2. Valider et enregistrer la signature électronique
+/* eslint-disable @typescript-eslint/no-unused-vars */
 export async function POST(
   request: Request,
   { params }: { params: { id: string } }
 ) {
   const quoteId = params.id;
+/* eslint-enable @typescript-eslint/no-unused-vars */
   const body = await request.json();
   const { signatureImage, signerName } = body;
 

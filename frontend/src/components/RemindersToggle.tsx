@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { createClientComponentClient } from '@supabase/auth-helpers-nextjs';
+import { createBrowserClient } from '@supabase/ssr';
 
 interface RemindersToggleProps {
   id: string;
@@ -18,7 +18,10 @@ export function RemindersToggle({
 }: RemindersToggleProps) {
   const [enabled, setEnabled] = useState(initialState);
   const [loading, setLoading] = useState(false);
-  const supabase = createClientComponentClient();
+  const supabase = createBrowserClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!
+  );
 
   const handleToggle = async () => {
     setLoading(true);
@@ -74,8 +77,7 @@ export function RemindersToggle({
           enabled
             ? 'bg-amber-100 text-amber-900 hover:bg-amber-200 border border-amber-300'
             : 'bg-emerald-100 text-emerald-900 hover:bg-emerald-200 border border-emerald-300'
-        } ${loading ? 'opacity-50 cursor-not-allowed' : ''}`}
-      >
+        } ${loading ? 'opacity-50 cursor-not-allowed' : ''}`}>
         {loading ? (
           <span className="flex items-center gap-1">
             <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24">
