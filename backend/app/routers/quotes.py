@@ -40,7 +40,7 @@ class SignQuoteRequest(BaseModel):
 
 @router.get("/")
 def get_quotes(
-    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     query = text("""
@@ -75,7 +75,7 @@ def get_quotes(
 @router.post("/")
 def create_quote(
     payload: CreateQuoteRequest,
-    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     calc_ht = sum(float(it.quantity) * float(it.unit_price_ht) for it in payload.items)
@@ -130,7 +130,7 @@ def create_quote(
 def sign_quote(
     quote_id: str,
     payload: SignQuoteRequest,
-    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     now = datetime.now(timezone.utc)
@@ -153,7 +153,7 @@ def sign_quote(
 @router.post("/{quote_id}/generate-deposit")
 def generate_deposit_invoice(
     quote_id: str,
-    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     q_row = db.execute(text("""
@@ -225,7 +225,7 @@ def generate_deposit_invoice(
 @router.post("/{quote_id}/convert-to-invoice")
 def convert_quote_to_invoice(
     quote_id: str,
-    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     q_row = db.execute(text("""
@@ -295,7 +295,7 @@ def convert_quote_to_invoice(
 @router.get("/{quote_id}/pdf")
 def get_quote_pdf(
     quote_id: str,
-    tenant_id: str = Query("1f6bab05-2753-49da-a452-1c4ee6ea9a88"),
+    tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
     q_row = db.execute(text("""

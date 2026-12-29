@@ -54,27 +54,10 @@ def get_tenant_company_info(db: Session, tenant_id: str = DEFAULT_TENANT) -> Dic
     except Exception:
         pass
 
-    return {
-        "company_name": "Dupont Chauffage & R?novation",
-        "trade": "Plomberie - Chauffage",
-        "hourly_rate_ht": 65.0,
-        "margin_target_pct": 35.0,
-        "default_vat_rate": 10.0,
-        "address": "15 Rue des Artisans, 75011 Paris",
-        "phone": "01 42 68 00 00",
-        "email": "contact@artisanflow.fr",
-        "siren": "921 458 712",
-        "siret": "921 458 712 00018",
-        "rcs_city": "Paris",
-        "vat_number": "FR 32 921458712",
-        "decennial_insurance_name": "AXA Assurances Pro",
-        "decennial_policy": "POL-DEC-8849201",
-        "decennial_coverage_area": "France M?tropolitaine",
-        "bank_name": "Cr?dit Agricole",
-        "iban": "FR76 1820 6002 0001 2345 6789 012",
-        "bic": "AGRIFRPP",
-        "google_review_url": ""
-    }
+    raise HTTPException(
+        status_code=404,
+        detail=f"Aucun paramètre d'entreprise trouvé pour le tenant {tenant_id}. Veuillez compléter la configuration via l'onboarding."
+    )
 
 class SettingsUpdate(BaseModel):
     company_name: Optional[str] = None

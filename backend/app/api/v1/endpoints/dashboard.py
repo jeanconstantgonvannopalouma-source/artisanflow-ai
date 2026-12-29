@@ -11,7 +11,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 @router.get("/metrics", summary="Métriques financières et opérationnelles")
-def get_dashboard_metrics(tenant_id: UUID4 = Query(...), db: Session = Depends(get_db)):
+def get_dashboard_metrics(
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     try:
         # 1. Chiffre d'Affaires total facturé
         total_invoiced = db.query(func.coalesce(func.sum(Invoice.amount_ttc_cents), 0)).filter(

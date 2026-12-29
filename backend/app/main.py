@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.routers import documents, quotes, invoices, clients, settings, catalog, accounting, dashboard, profitability, reminders, payments
 from app.core.middleware import RateLimitMiddleware
 from app.core.logging_middleware import RequestLoggingMiddleware
+from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.monitoring import init_sentry
 
 init_sentry()
@@ -25,10 +26,11 @@ app = FastAPI(
 
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Autorise temporairement toutes les origines pour le debug
-    allow_credentials=False,  # Doit être False si allow_origins=["*"]
+    allow_origins=get_allowed_origins(),
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )

@@ -51,10 +51,15 @@ def get_current_tenant_id(
     db: Session = Depends(get_db)
 ) -> str:
     """
-    Dépendance FastAPI principale (mode Freemium & Authentifié) :
-    1. Si un Bearer JWT valide est présent, extrait le tenant_id de l'artisan connecté.
-    2. Si aucun JWT n'est présent (visiteur anonyme en mode freemium), autorise
-       l'utilisation via le tenant par défaut (Sandbox / Anonyme).
+    Dépendance FastAPI principale (mode Multi-tenant Artisan) :
+    1. Si un Bearer JWT valide est présent, extrait le tenant_id de l'artisan connecté
+       depuis le user_metadata ou app_metadata (inséré par le trigger Supabase).
+    2. Si le tenant_id n'est pas dans le metadata, lookup dans la table public.users
+       via l'auth_id (sub) du JWT.
+    3. Si aucun tenant valide trouvé, lève une erreur 401 pour forcer la configuration.
+
+    NOTE: Plus de retour par défaut DEFAULT_DEV_TENANT — chaque utilisateur doit avoir
+    son propre tenant créé par le trigger handle_new_user() lors de l'inscription.
     """
     if authorization and authorization.startswith("Bearer "):
         try:
@@ -66,31 +71,35 @@ def get_current_tenant_id(
                 user_metadata = payload.get("user_metadata", {})
                 app_metadata = payload.get("app_metadata", {})
 
+                # Essayer d'extraire du user_metadata ou app_metadata (rempli par le trigger Supabase)
                 tenant_id = (
                     user_metadata.get("tenant_id")
                     or app_metadata.get("tenant_id")
                     or payload.get("tenant_id")
                 )
 
-                user_id = payload.get("sub")
-                if not tenant_id and user_id:
-                    try:
-                        row = db.execute(
-                            text("SELECT tenant_id FROM user_profiles WHERE id = :uid OR user_id = :uid LIMIT 1"),
-                            {"uid": user_id}
-                        ).mappings().first()
-                        if row and row.get("tenant_id"):
-                            tenant_id = str(row["tenant_id"])
-                    except Exception:
-                        pass
-
-                if not tenant_id and user_id:
-                    tenant_id = str(user_id)
-
+                # Si trouvé dans le metadata JWT, le retourner directement
                 if tenant_id:
-                    return tenant_id
+                    return str(tenant_id)
+
+                # SINON, essayer de lookup dans la table public.users via auth_id (sub)
+                user_id = payload.get("sub")
+                if user_id:
+                    row = db.execute(
+                        text("SELECT tenant_id FROM public.users WHERE auth_id = :uid LIMIT 1"),
+                        {"uid": user_id}
+                    ).mappings().first()
+                    if row and row.get("tenant_id"):
+                        return str(row["tenant_id"])
+
         except Exception as e:
             logger.warning(f"Échec décodage token, passage en mode anonyme/sandbox : {e}")
+            # Continuer vers l'exception levée ci-dessous
 
-    # Mode Freemium / Anonyme / Sandbox : Utilisation du tenant par défaut pour tester l'IA sans friction
-    return DEFAULT_DEV_TENANT
+    # PLUS AUCUN retour par défaut DEFAULT_DEV_TENANT
+    # Chaque utilisateur DOIT avoir son propre tenant_id — lever une erreur pour forcer la config
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Identifiant de tenant requis. Veuillez vous connecter ou compléter l'onboarding.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )

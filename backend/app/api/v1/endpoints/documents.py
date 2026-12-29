@@ -11,6 +11,7 @@ from app.models import Document, DocumentCategory
 from app.agents.orchestrator import orchestrator_app
 from app.agents.document_agent import extract_text_from_pdf, run_document_agent_image
 from app.services.voice import transcribe_audio_bytes
+from app.core.auth import get_current_tenant_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -203,7 +204,10 @@ def process_text_document(payload: ProcessTextRequest, db: Session = Depends(get
         )
 
 @router.get("", summary="Lister tous les documents d'un tenant")
-def list_documents(tenant_id: UUID4 = Query(...), db: Session = Depends(get_db)):
+def list_documents(
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     docs = db.query(Document).filter(Document.tenant_id == tenant_id).order_by(Document.created_at.desc()).all()
     return [
         {

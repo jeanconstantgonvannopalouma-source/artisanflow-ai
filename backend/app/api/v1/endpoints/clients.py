@@ -11,7 +11,7 @@ router = APIRouter()
 
 @router.get("/", response_model=List[ClientResponse])
 def list_clients(
-    tenant_id: UUID = Query(..., description="ID de l'entreprise"),
+    tenant_id: str = Depends(get_current_tenant_id),
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db)

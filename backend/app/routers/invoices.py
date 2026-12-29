@@ -53,7 +53,9 @@ def get_invoices(
             invoices_list.append(d)
         return invoices_list
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        import logging
+        logging.getLogger("artisanflow.invoices").error(f"Erreur get_invoices: {e}")
+        raise HTTPException(status_code=500, detail="Une erreur interne est survenue lors de la récupération des factures.")
 
 
 @router.post("/from-quote/{quote_id}")
@@ -183,7 +185,9 @@ def create_final_invoice_from_quote(
         raise he
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        import logging
+        logging.getLogger("artisanflow.quotes").error(f"Error creating final invoice: {e}")
+        raise HTTPException(status_code=500, detail="Une erreur interne est survenue lors de la création de la facture.")
 
 
 @router.post("/{invoice_id}/pay")

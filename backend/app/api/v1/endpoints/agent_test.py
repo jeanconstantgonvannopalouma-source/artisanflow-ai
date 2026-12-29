@@ -28,7 +28,9 @@ def run_document_pipeline(request: DocumentPipelineRequest):
     final_state = orchestrator_app.invoke(initial_state)
 
     if final_state["status"] == "failed":
-        raise HTTPException(status_code=500, detail=final_state["error"])
+        import logging
+        logging.getLogger("artisanflow.agent").error(f"Pipeline failed: {final_state['error']}")
+        raise HTTPException(status_code=500, detail="Une erreur interne est survenue lors du traitement du document.")
 
     return {
         "status": final_state["status"],

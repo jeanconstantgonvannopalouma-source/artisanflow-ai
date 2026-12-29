@@ -12,7 +12,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 @router.get("/export-csv", summary="Export du Journal des Ventes (Format Comptable Français)")
-def export_sales_journal_csv(tenant_id: UUID4 = Query(...), db: Session = Depends(get_db)):
+def export_sales_journal_csv(
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     """Génère le fichier CSV du journal des ventes conforme aux normes comptables françaises."""
     invoices = db.query(Invoice).filter(Invoice.tenant_id == tenant_id).order_by(Invoice.issue_date.asc()).all()
 

@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.models import Reminder, ReminderStatus, Invoice, Client, Tenant
 from app.services.email import send_email_with_attachment
 from app.services.pdf_generator import generate_financial_pdf
+from app.core.auth import get_current_tenant_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -19,7 +20,7 @@ class ApproveReminderRequest(BaseModel):
 
 @router.get("", summary="Lister les relances (brouillons & envoyées)")
 def list_reminders(
-    tenant_id: UUID4 = Query(...),
+    tenant_id: str = Depends(get_current_tenant_id),
     status_filter: Optional[ReminderStatus] = Query(None),
     db: Session = Depends(get_db)
 ):

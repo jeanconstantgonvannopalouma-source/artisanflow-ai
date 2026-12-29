@@ -8,6 +8,7 @@ from pydantic import BaseModel, UUID4
 from app.core.database import get_db
 from app.models import Quote, QuoteStatus, Invoice, InvoiceStatus, Client, Tenant
 from app.services.pdf_generator import generate_financial_pdf
+from app.core.auth import get_current_tenant_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -16,7 +17,10 @@ class UpdateQuoteStatusRequest(BaseModel):
     status: QuoteStatus
 
 @router.get("", summary="Lister les devis d'un artisan")
-def list_quotes(tenant_id: UUID4 = Query(...), db: Session = Depends(get_db)):
+def list_quotes(
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
     quotes = db.query(Quote).filter(Quote.tenant_id == tenant_id).order_by(Quote.created_at.desc()).all()
     results = []
     for q in quotes:
