@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: artisanflow-backend
+    env: docker
+    plan: free
+    dockerfile: ./backend/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      DATABASE_URL: postgres://postgres.hcfuovhihjmfcmngfldw:ArtisanFlow2026JcPP@aws-0-eu-west-1.pooler.supabase.com:6543/postgres
+      DEFAULT_TENANT_ID: 1f6bab05-2753-49da-a452-1c4ee6ea9a88
+      ENVIRONMENT: production
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY}"
+      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET}"
+      RESEND_API_KEY: "${RESEND_API_KEY}"
+      SMTP_FROM_EMAIL: "contact@artisanflow.fr"
+      GEMINI_API_KEY: "${GEMINI_API_KEY}"
+      DEBUG: "false"
+
+  - type: static
+    name: artisanflow-frontend
+    env: docker
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npx serve -s .next/standalone -l 3000
+    dockerfile: ./frontend/Dockerfile
+    envVars:
+      NEXT_PUBLIC_API_URL: "https://artisanflow-backend.onrender.com"
