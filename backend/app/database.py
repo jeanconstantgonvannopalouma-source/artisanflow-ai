@@ -1,10 +1,9 @@
 ﻿import os
 import urllib.parse
 from pathlib import Path
-from typing import Optional
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base, Session
+from sqlalchemy.orm import sessionmaker, declarative_base
 
 # 1. Chargement du .env
 backend_env = Path(__file__).resolve().parent.parent / ".env"
@@ -63,29 +62,10 @@ def get_db():
     finally:
         db.close()
 
-# 4. Fonction de récupération de tenant_id (fallback pour import résilient)
-def get_current_tenant_id(
-    authorization: Optional[str] = None,
-    tenant_id_query: Optional[str] = None,
-    db: Optional[Session] = None
-) -> str:
+# 4. Fonction de récupération de tenant_id (fallback résilient sans conflit Pydantic)
+def get_current_tenant_id() -> str:
     """
     Fallback get_current_tenant_id pour import résilient depuis app.database.
-    La source originale est app.core.auth.get_current_tenant_id.
-    En mode démo/développement, retourne le tenant par défaut.
+    La source d'authentification complète est app.core.auth.get_current_tenant_id.
     """
-    from fastapi import HTTPException, status
-    from sqlalchemy import text
-    
-    default_tenant = os.getenv("DEFAULT_TENANT_ID", "1f6bab05-2753-49da-a452-1c4ee6ea9a88")
-    
-    # En mode démo, retourner le tenant par défaut
-    if not authorization and not tenant_id_query and not db:
-        return default_tenant
-    
-    # Sinon, lever une erreur orientée développement
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Identifiant de tenant requis - configurer l'authentification",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+    return os.getenv("DEFAULT_TENANT_ID", "1f6bab05-2753-49da-a452-1c4ee6ea9a88")

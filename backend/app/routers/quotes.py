@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from app.database import get_db
 from app.services.pdf_generator import generate_quote_pdf
+from app.core.auth import get_current_tenant_id
 
 # Import résilient de get_current_tenant_id
 try:
