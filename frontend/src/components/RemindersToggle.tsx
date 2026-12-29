@@ -1,7 +1,6 @@
-'use client';
-
+﻿'use client';
 import React, { useState } from 'react';
-import { createBrowserClient } from '@supabase/ssr';
+import { createClient } from '@/lib/supabase/client';
 
 interface RemindersToggleProps {
   id: string;
@@ -18,25 +17,19 @@ export function RemindersToggle({
 }: RemindersToggleProps) {
   const [enabled, setEnabled] = useState(initialState);
   const [loading, setLoading] = useState(false);
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!
-  );
+  const supabase = createClient();
 
   const handleToggle = async () => {
     setLoading(true);
     const nextState = !enabled;
-
     try {
       const { error } = await supabase
         .from(type)
         .update({ reminders_enabled: nextState })
         .eq('id', id);
-
       if (error) {
         throw error;
       }
-
       setEnabled(nextState);
       if (onStatusChange) {
         onStatusChange(nextState);
@@ -65,7 +58,6 @@ export function RemindersToggle({
           </span>
         </div>
       </div>
-
       <button
         type="button"
         onClick={handleToggle}

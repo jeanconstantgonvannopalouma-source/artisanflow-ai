@@ -1,5 +1,4 @@
 ﻿"use client";
-
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -8,7 +7,6 @@ import { createClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
   const router = useRouter();
-
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -18,26 +16,27 @@ export default function LoginPage() {
     event.preventDefault();
     setError("");
     setLoading(true);
-
     try {
       const supabase = createClient();
-
-      const { error: authError } =
-        await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
-        });
-
+      const { error: authError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
       if (authError) {
         throw authError;
       }
-
       router.replace("/workspace");
       router.refresh();
-    } catch {
-      setError(
-        "Connexion impossible. Vérifie ton email et ton mot de passe."
-      );
+    } catch (err: any) {
+      console.error("Erreur de connexion:", err);
+      const msg = err?.message || "";
+      if (msg.includes("Invalid login credentials")) {
+        setError("Email ou mot de passe incorrect.");
+      } else if (msg.includes("Email not confirmed")) {
+        setError("Ton email n'est pas encore confirmé. Vérifie ta boîte de réception ou clique sur créer un compte.");
+      } else {
+        setError(msg || "Connexion impossible. Vérifie tes identifiants.");
+      }
     } finally {
       setLoading(false);
     }
@@ -46,21 +45,17 @@ export default function LoginPage() {
   return (
     <main className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-10">
       <section className="w-full max-w-md rounded-3xl bg-white p-8 shadow-xl border border-slate-100">
-
         <div className="flex flex-col items-center text-center mb-8">
           <div className="bg-blue-600 p-4 rounded-2xl text-white mb-4">
             <Building2 size={32} />
           </div>
-
           <h1 className="text-2xl font-black text-slate-900">
             ArtisanFlow AI
           </h1>
-
           <p className="text-sm text-slate-500 mt-2">
             Connecte-toi à ton espace professionnel.
           </p>
         </div>
-
         <form onSubmit={handleLogin} className="space-y-5">
           <div>
             <label
@@ -69,13 +64,11 @@ export default function LoginPage() {
             >
               Adresse email
             </label>
-
             <div className="relative">
               <Mail
                 size={18}
                 className="absolute left-3 top-3 text-slate-400"
               />
-
               <input
                 id="login-email"
                 type="email"
@@ -88,7 +81,6 @@ export default function LoginPage() {
               />
             </div>
           </div>
-
           <div>
             <label
               htmlFor="login-password"
@@ -96,13 +88,11 @@ export default function LoginPage() {
             >
               Mot de passe
             </label>
-
             <div className="relative">
               <LockKeyhole
                 size={18}
                 className="absolute left-3 top-3 text-slate-400"
               />
-
               <input
                 id="login-password"
                 type="password"
@@ -115,13 +105,11 @@ export default function LoginPage() {
               />
             </div>
           </div>
-
           {error && (
             <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700">
               {error}
             </div>
           )}
-
           <button
             type="submit"
             disabled={loading}
@@ -131,7 +119,6 @@ export default function LoginPage() {
             {loading ? "Connexion..." : "Se connecter"}
           </button>
         </form>
-
         <div className="mt-6 text-center text-sm space-y-2">
           <p className="text-slate-500">
             Pas encore de compte ?{" "}
@@ -145,7 +132,6 @@ export default function LoginPage() {
             </Link>
           </p>
         </div>
-
       </section>
     </main>
   );
