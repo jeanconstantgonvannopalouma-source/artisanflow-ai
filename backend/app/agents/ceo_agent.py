@@ -67,8 +67,7 @@ class CEOAgent:
         if catalog_items:
             for it in catalog_items[:30]:
                 catalog_summary.append(f"- {it.get('title')}: Prix Vente HT {it.get('unit_price_ht', 0)}€, Coût Achat HT {it.get('cost_ht', 0)}€, TVA {it.get('vat_rate', 10)}%")
-        cat_str = "
-".join(catalog_summary) if catalog_summary else "Catalogue standard BTP."
+        cat_str = chr(10).join(catalog_summary) if catalog_summary else "Catalogue standard BTP."
 
         prompt = GEMINI_TEXT_PROMPT.format(
             catalog_context=cat_str,
@@ -143,7 +142,7 @@ class CEOAgent:
         if lower in greetings or len(clean_text) < 4:
             return {"error": "Aucun ouvrage ou prestation BTP détecté. Veuillez décrire vos travaux (ex : Remplacement chauffe-eau 200L et pose mitigeur chez M. Dupont)."}
 
-        # 1. Tentative d analyse via Gemini
+        # 1. Tentative d'analyse via Gemini
         gemini_result = self._query_gemini(clean_text, catalog_items, company_info)
         if gemini_result and isinstance(gemini_result, dict):
             if "error" in gemini_result:
