@@ -8,7 +8,7 @@ import {
     FileText, Image as ImageIcon, X, Keyboard
 } from 'lucide-react';
 import axios from 'axios';
-import { API_BASE } from '@/services/api';
+import api, { API_BASE } from '@/services/api';
 
 const TENANT_ID = '1f6bab05-2753-49da-a452-1c4ee6ea9a88';
 
@@ -290,7 +290,7 @@ export default function UploadZone({
                 items: items
             };
 
-            await axios.post(`${API_BASE}/quotes/?tenant_id=${tenantId || TENANT_ID}`, payload);
+            await api.post(`/quotes/?tenant_id=${tenantId || TENANT_ID}`, payload);
             setSuccessMessage(`✅ Devis officiel créé avec succès pour ${payload.client_name} !`);
             setAiResult(null);
             setLiveText('');
