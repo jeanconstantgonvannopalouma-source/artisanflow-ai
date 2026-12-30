@@ -1,21 +1,18 @@
-"""
+﻿"""
 ArtisanFlow AI - Routeur Interventions & Fiches de Chantier
 Gestion du planning terrain, téléversement de photos Avant/Après,
 signature électronique du Procès-Verbal de Réception (PV),
-génération du PV PDF et conversion immédiate en facture de solde.
+génération du PV PDF et conversion immédiate en facture de solde avec déduction d'acompte 30%.
 Sécurisé multi-tenant avec validation de jeton JWT Supabase.
 """
-
-from typing import List, Optional, Dict, Any
-from pydantic import BaseModel
-from datetime import datetime, date
 import uuid
 import json
-
+from datetime import datetime, date
+from typing import List, Optional, Dict, Any
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 from sqlalchemy import text
-
 from app.database import get_db
 from app.core.auth import get_current_tenant_id
 from app.services.pdf_generator import PDFGenerator
@@ -73,12 +70,14 @@ def list_interventions(
         WHERE i.tenant_id = :tenant_id
     """
     params = {"tenant_id": tenant_id}
+
     if status_filter and status_filter != "all":
         query += " AND i.status = :status"
         params["status"] = status_filter
-    query += " ORDER BY i.scheduled_date ASC, i.scheduled_time ASC, i.created_at DESC"
 
+    query += " ORDER BY i.scheduled_date ASC, i.scheduled_time ASC, i.created_at DESC"
     rows = db.execute(text(query), params).mappings().all()
+
     results = []
     for r in rows:
         results.append({
@@ -97,7 +96,7 @@ def list_interventions(
             "quote_id": str(r["quote_id"]) if r["quote_id"] else None,
             "invoice_id": str(r["invoice_id"]) if r["invoice_id"] else None,
             "quote_number": r["quote_number"] or None,
-            "total_ttc": float(r["total_ttc"]) if r["total_ttc"] else (float(r["amount_ttc_cents"])/100.0 if r["amount_ttc_cents"] else None),
+            "total_ttc": float(r["total_ttc"]) if r["total_ttc"] else (float(r["amount_ttc_cents"]) / 100.0 if r.get("amount_ttc_cents") else None),
             "before_photos": r["before_photos"] or [],
             "after_photos": r["after_photos"] or [],
             "signature_data": r["signature_data"],
@@ -149,6 +148,7 @@ def create_intervention(
         "quote_id": data.quote_id
     })
     db.commit()
+
     return {"id": new_id, "status": "scheduled", "message": "Intervention planifiée avec succès"}
 
 
@@ -164,6 +164,7 @@ def update_status(
         text("SELECT id FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
         {"id": intervention_id, "tenant_id": tenant_id}
     ).first()
+
     if not inter:
         raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
@@ -173,6 +174,7 @@ def update_status(
         {"st": status_val, "cat": completed_at, "id": intervention_id, "tenant_id": tenant_id}
     )
     db.commit()
+
     return {"status": "success", "new_status": status_val}
 
 
@@ -188,11 +190,13 @@ def update_intervention(
         text("SELECT id FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
         {"id": intervention_id, "tenant_id": tenant_id}
     ).first()
+
     if not inter:
         raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
     fields = []
     params = {"id": intervention_id, "tenant_id": tenant_id}
+
     if payload.title is not None:
         fields.append("title = :title")
         params["title"] = payload.title
@@ -225,6 +229,7 @@ def update_intervention(
         sql = f"UPDATE interventions SET {', '.join(fields)} WHERE id = :id AND tenant_id = :tenant_id"
         db.execute(text(sql), params)
         db.commit()
+
     return {"status": "success"}
 
 
@@ -240,8 +245,10 @@ def delete_intervention(
         {"id": intervention_id, "tenant_id": tenant_id}
     )
     db.commit()
+
     if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="Intervention introuvable ou déjà supprimée.")
+
     return {"status": "success", "message": "Intervention supprimée avec succès."}
 
 
@@ -257,6 +264,7 @@ def add_photo(
         text("SELECT before_photos, after_photos FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
         {"id": intervention_id, "tenant_id": tenant_id}
     ).mappings().first()
+
     if not inter:
         raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
@@ -269,6 +277,7 @@ def add_photo(
 
     col_name = "before_photos" if payload.photo_type == "before" else "after_photos"
     current_photos = inter[col_name] or []
+
     if isinstance(current_photos, str):
         try:
             current_photos = json.loads(current_photos)
@@ -276,11 +285,13 @@ def add_photo(
             current_photos = []
 
     current_photos.append(photo_entry)
+
     db.execute(
         text(f"UPDATE interventions SET {col_name} = :p_data WHERE id = :id AND tenant_id = :tenant_id"),
         {"p_data": json.dumps(current_photos), "id": intervention_id, "tenant_id": tenant_id}
     )
     db.commit()
+
     return {"status": "success", "photo": photo_entry}
 
 
@@ -296,6 +307,7 @@ def sign_intervention(
         text("SELECT id FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
         {"id": intervention_id, "tenant_id": tenant_id}
     ).first()
+
     if not inter:
         raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
@@ -316,6 +328,7 @@ def sign_intervention(
         "signed_at": now
     })
     db.commit()
+
     return {
         "status": "completed",
         "message": "PV de réception signé avec succès",
@@ -334,6 +347,7 @@ def get_intervention_pdf(
         text("SELECT * FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
         {"id": intervention_id, "tenant_id": tenant_id}
     ).mappings().first()
+
     if not inter:
         raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
@@ -354,21 +368,25 @@ def convert_to_final_invoice(
     tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    """Convertit l'intervention terminée en facture de solde pour le tenant connecté."""
+    """Convertit l'intervention terminée en facture de solde pour le tenant connecté avec déduction de l'acompte 30%."""
     inter = db.execute(
         text("SELECT * FROM interventions WHERE id = :id AND tenant_id = :tenant_id"),
         {"id": intervention_id, "tenant_id": tenant_id}
     ).mappings().first()
+
     if not inter:
         raise HTTPException(status_code=404, detail="Intervention introuvable ou accès non autorisé.")
 
     quote = None
     quote_items = []
+    deposit_inv = None
+
     if inter["quote_id"]:
         quote = db.execute(
             text("SELECT * FROM quotes WHERE id = :qid AND tenant_id = :tenant_id"),
             {"qid": inter["quote_id"], "tenant_id": tenant_id}
         ).mappings().first()
+
         if quote and quote["items"]:
             if isinstance(quote["items"], str):
                 try:
@@ -376,24 +394,49 @@ def convert_to_final_invoice(
                 except Exception:
                     quote_items = []
             else:
-                quote_items = quote["items"]
+                quote_items = list(quote["items"])
 
-    # Calcul des montants
-    total_ht = float(quote["total_ht"]) if (quote and quote["total_ht"]) else 280.0
-    total_tva = float(quote["total_tva"]) if (quote and quote["total_tva"]) else round(total_ht * 0.10, 2)
-    total_ttc = float(quote["total_ttc"]) if (quote and quote["total_ttc"]) else round(total_ht + total_tva, 2)
+        # Vérifier si un acompte 30% existe pour ce devis
+        deposit_inv = db.execute(
+            text("SELECT * FROM invoices WHERE quote_id = :qid AND tenant_id = :t AND (number LIKE 'FAC-AC30-%' OR invoice_number LIKE 'FAC-AC30-%') LIMIT 1"),
+            {"qid": inter["quote_id"], "t": tenant_id}
+        ).mappings().first()
 
-    if not quote_items:
-        quote_items = [{
-            "reference": "INTERV",
-            "title": inter["title"] or "Intervention Chantier",
-            "description": inter["notes"] or "Prestation réalisée selon PV de réception",
+    total_market_ht = float(quote["total_ht"]) if (quote and quote.get("total_ht")) else 280.0
+    total_market_tva = float(quote["total_tva"]) if (quote and quote.get("total_tva")) else round(total_market_ht * 0.10, 2)
+    total_market_ttc = float(quote["total_ttc"]) if (quote and quote.get("total_ttc")) else round(total_market_ht + total_market_tva, 2)
+
+    final_items = list(quote_items) if quote_items else [{
+        "reference": "INTERV",
+        "title": inter["title"] or "Intervention Chantier",
+        "description": inter["notes"] or "Prestation réalisée selon PV de réception",
+        "quantity": 1,
+        "unit": "forfait",
+        "unit_price_ht": total_market_ht,
+        "vat_rate": 10.0,
+        "total_ht": total_market_ht
+    }]
+
+    if deposit_inv:
+        dep_ht = float(deposit_inv.get("total_ht") or 0.0)
+        dep_num = deposit_inv.get("invoice_number") or deposit_inv.get("number") or "FAC-AC30"
+        final_items.append({
+            "reference": "DED-ACOMPTE",
+            "title": f"Déduction acompte 30% perçu ({dep_num})",
+            "description": "Règlement acompte reçu à la commande",
             "quantity": 1,
             "unit": "forfait",
-            "unit_price_ht": total_ht,
+            "unit_price_ht": -dep_ht,
             "vat_rate": 10.0,
-            "total_ht": total_ht
-        }]
+            "total_ht": -dep_ht
+        })
+        final_ht = round(total_market_ht - dep_ht, 2)
+        final_tva = round(total_market_tva - float(deposit_inv.get("total_tva") or 0.0), 2)
+        final_ttc = round(final_ht + final_tva, 2)
+    else:
+        final_ht = total_market_ht
+        final_tva = total_market_tva
+        final_ttc = total_market_ttc
 
     invoice_id = str(uuid.uuid4())
     year = datetime.now().year
@@ -425,14 +468,14 @@ def convert_to_final_invoice(
         "address": inter["address"],
         "num": invoice_number,
         "quote_id": inter["quote_id"],
-        "ht": total_ht,
-        "tva": total_tva,
-        "ttc": total_ttc,
-        "ht_c": int(round(total_ht * 100)),
-        "tva_c": int(round(total_tva * 100)),
-        "ttc_c": int(round(total_ttc * 100)),
-        "notes": f"Facture d'intervention du {inter['scheduled_date']} - {inter['title']}",
-        "items": json.dumps(quote_items)
+        "ht": final_ht,
+        "tva": final_tva,
+        "ttc": final_ttc,
+        "ht_c": int(round(final_ht * 100)),
+        "tva_c": int(round(final_tva * 100)),
+        "ttc_c": int(round(final_ttc * 100)),
+        "notes": f"Facture de solde d'intervention du {inter['scheduled_date']} - {inter['title']}",
+        "items": json.dumps(final_items)
     })
 
     # Lier l'intervention à la facture et la marquer terminée
@@ -440,11 +483,18 @@ def convert_to_final_invoice(
         text("UPDATE interventions SET invoice_id = :inv_id, status = 'completed' WHERE id = :id AND tenant_id = :tenant_id"),
         {"inv_id": invoice_id, "id": intervention_id, "tenant_id": tenant_id}
     )
+
+    if inter.get("quote_id"):
+        db.execute(
+            text("UPDATE quotes SET status = 'invoiced' WHERE id = :qid AND tenant_id = :t"),
+            {"qid": inter["quote_id"], "t": tenant_id}
+        )
+
     db.commit()
 
     return {
         "invoice_id": invoice_id,
         "invoice_number": invoice_number,
-        "total_ttc": total_ttc,
-        "message": f"Facture {invoice_number} générée avec succès !"
+        "total_ttc": final_ttc,
+        "message": f"Facture de solde {invoice_number} générée avec succès !"
     }

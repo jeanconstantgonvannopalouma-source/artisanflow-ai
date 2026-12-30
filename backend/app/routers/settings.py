@@ -72,6 +72,12 @@ class SettingsUpdate(BaseModel):
     siret: Optional[str] = None
     rcs_city: Optional[str] = None
     vat_number: Optional[str] = None
+    code_nap_ape: Optional[str] = None
+    website: Optional[str] = None
+    micro_enterprise: Optional[bool] = None
+    mediator_name: Optional[str] = None
+    mediator_website: Optional[str] = None
+    logo_url: Optional[str] = None
     decennial_insurance_name: Optional[str] = None
     decennial_policy: Optional[str] = None
     decennial_coverage_area: Optional[str] = None

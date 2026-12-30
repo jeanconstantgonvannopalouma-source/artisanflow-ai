@@ -28,7 +28,7 @@ def _get_base_styles():
     styles.add(ParagraphStyle("TableCellBold", fontName="Helvetica-Bold", fontSize=8.5, leading=11, textColor=TEXT_DARK))
     return styles
 
-def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None) -> bytes:
+def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, tva_autoliquidation: bool = False) -> bytes:
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -50,6 +50,7 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None) 
     siret = sett.get("siret") or "En cours"
     insurance_name = sett.get("insurance_name") or "Assurance Décennale BTP"
     insurance_policy = sett.get("insurance_policy") or "Police N° DEC-2025"
+    tva_autoliquidation = sett.get("tva_autoliquidation", False)
 
     q_number = quote.get("quote_number") or "DEV-2025-001"
     q_date = datetime.now().strftime("%d/%m/%Y")
@@ -158,7 +159,7 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None) 
 
     footer_data = [
         [
-            Paragraph(f"<b>Garantie Décennale :</b> {insurance_name} - Police n° {insurance_policy}<br/>Conditions de paiement : Acompte de 30% à la commande, solde à réception de facture.<br/>Taux des pénalités de retard : 3 fois le taux légal. Indemnité forfaitaire de recouvrement : 40 €.", styles["LegalText"]),
+            Paragraph(f"<b>Garantie Décennale :</b> {insurance_name} - Police n° {insurance_policy}<br/>Conditions de paiement : Acompte de 30% à la commande, solde à réception de facture.<br/>Taux des pénalités de retard : 3 fois le taux légal. Indemnité forfaitaire de recouvrement : 40 €.<br/>Consommateur : bénéficiez du médiateur de la consommation pour tout litige relatif à l'exécution du contrat.<br/>TVA : {tva_autoliquidation and 'Autoliquidation 0%' or 'Taux standard (5.5%/10%/20%)'}", styles["LegalText"]),
             Paragraph(f"<font size=8>{sig_text}</font><br/><br/><br/>", styles["LegalText"])
         ]
     ]
