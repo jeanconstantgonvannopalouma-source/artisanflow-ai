@@ -141,21 +141,19 @@ export default function RemindersQueue({
               <Scale className="w-3.5 h-3.5" /> Pénalités Légales
             </span>
             <span className="text-lg font-bold text-amber-400">
-              {data.total_penalties_applicable > 0 ? `+${data.total_penalties_applicable.toFixed(2)} €` : '0.00 €'}
+              {data.total_penalties_applicable > 0 ? `+${data.total_penalties_applicable.toFixed(2)} €` : "0.00 €"}
             </span>
           </div>
-          <div className={
-ounded-xl p-3.5 border transition-all }>
-            <span className={	ext-xs block mb-1 }>
+          <div className={data.total_recoverable > 0 ? "bg-gradient-to-br from-rose-950/30 to-slate-950/60 border border-rose-500/30 rounded-xl p-3.5" : "bg-slate-950/60 border border-slate-800 rounded-xl p-3.5"}>
+            <span className={data.total_recoverable > 0 ? "text-xs text-rose-300 block mb-1" : "text-xs text-slate-400 block mb-1"}>
               Total Exigible à Recouvrer
             </span>
-            <span className={	ext-lg font-bold }>
+            <span className={data.total_recoverable > 0 ? "text-lg font-black text-rose-400" : "text-lg font-bold text-slate-300"}>
               {data.total_recoverable.toFixed(2)} € TTC
             </span>
           </div>
         </div>
       )}
-
       {/* Liste des Factures en retard */}
       {loading ? (
         <div className="py-12 text-center text-slate-400 text-xs flex items-center justify-center gap-2">
