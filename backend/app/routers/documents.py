@@ -94,14 +94,14 @@ async def process_uploaded_document_or_photo(
     db: Session = Depends(get_db)
 ):
     """
-    Extrait les données d'un document (PDF, photo de carnet, scan de devis papier)
-    et génère le devis structuré sans aucun crash SQL.
+    Extrait avec precision les donnees d'un devis, plan ou carnet de chantier (PDF, Image, Scan)
+    via Gemini Vision / Claude et rapproche avec le catalogue reel de l'artisan.
     """
     file_bytes = await file.read()
     if len(file_bytes) > MAX_FILE_SIZE_BYTES:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Le document dépasse la limite maximale autorisée de 25 Mo."
+            detail="Le document depasse la limite maximale autorisee de 25 Mo."
         )
 
     filename = (file.filename or "").lower()
@@ -110,66 +110,60 @@ async def process_uploaded_document_or_photo(
     if not file_bytes or len(file_bytes) < 30:
         raise HTTPException(status_code=400, detail="Fichier vide ou illisible.")
 
-    extracted_text = ""
-
-    # 1. Traitement PDF
-    if filename.endswith(".pdf") or "pdf" in content_type:
-        extracted_text = extract_text_from_pdf(file_bytes)
-
-    # 2. Traitement Image / Photo de carnet
-    elif any(filename.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".webp", ".heic", ".bmp"]) or "image" in content_type:
-        extracted_text = extract_text_from_image(file_bytes, filename=filename)
-
-    else:
-        try:
-            extracted_text = file_bytes.decode("utf-8", errors="ignore")
-        except Exception:
-            extracted_text = ""
-
     catalog, company_info = get_tenant_catalog_and_settings(db, tenant_id)
     hourly_rate = float(company_info.get("hourly_rate_ht") or 65.0)
-    vat_rate = float(company_info.get("default_vat_rate") or 10.0)
+    default_vat = float(company_info.get("default_vat_rate") or 10.0)
 
-    # 3. Analyse avec le moteur BTP
     result = {}
-    if extracted_text and len(extracted_text.strip()) >= 5:
-        result = ceo_agent.analyze_field_notes(extracted_text, catalog, company_info)
+    extracted_text = ""
 
+    # 1. Traitement Image / Photo de devis via Vision IA
+    if any(filename.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".webp", ".heic", ".bmp"]) or "image" in content_type:
+        vision_res = extract_text_from_image(file_bytes, filename=filename)
+        if isinstance(vision_res, dict) and vision_res.get("items"):
+            result = vision_res
+            extracted_text = vision_res.get("raw_transcription") or ""
+        elif isinstance(vision_res, dict) and vision_res.get("raw_transcription"):
+            extracted_text = vision_res["raw_transcription"]
+
+    # 2. Traitement PDF
+    elif filename.endswith(".pdf") or "pdf" in content_type:
+        extracted_text = extract_text_from_pdf(file_bytes)
+
+    # 3. Si du texte a ete extrait sans JSON direct, passage par l'agent CEO
+    if not result.get("items") and extracted_text and len(extracted_text.strip()) >= 5:
+        result = ceo_agent.analyze_field_notes(extracted_text, catalog, company_info)
         if not result.get("items"):
             structured_lines = parse_structured_quote_lines(extracted_text, default_hourly_rate=hourly_rate)
             if structured_lines:
                 result["items"] = structured_lines
-                result.pop("error", None)
 
-    # 4. Fallback de sécurité garanti
+    # 4. Si l'analyse IA n'a rien detecte, renvoyer un avertissement clair au lieu d'un devis factice
     if not result.get("items"):
-        clean_name = os.path.splitext(file.filename or "document")[0].replace("_", " ").replace("-", " ")
-        result = {
-            "client_name": "Client Chantier",
-            "client_address": "Adresse du chantier à préciser",
-            "items": [
-                {
-                    "reference": "DOC-EXTR",
-                    "title": f"Travaux et fournitures selon {clean_name}",
-                    "description": "Prestation importée depuis le document téléversé. Lignes et prix ajustables.",
-                    "unit": "forfait",
-                    "quantity": 1.0,
-                    "unit_price_ht": hourly_rate * 4,
-                    "cost_ht": round(hourly_rate * 1.6, 2),
-                    "vat_rate": vat_rate,
-                    "line_total_ht": hourly_rate * 4
-                }
-            ],
-            "total_ht": hourly_rate * 4,
-            "total_ttc": round(hourly_rate * 4 * (1 + vat_rate / 100), 2),
-            "deposit_percentage": 30.0,
-            "deposit_amount": round(hourly_rate * 4 * (1 + vat_rate / 100) * 0.30, 2),
-            "extracted_text": extracted_text or f"Document importé : {file.filename}"
-        }
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Impossible de lire automatiquement les montants ou prestations sur ce document. Veuillez verifier la netteté du fichier ou saisir vos notes manuellement."
+        )
 
+    # 5. Calcul precis des totaux et marges reelles
+    items = result.get("items", [])
+    tot_ht = sum(float(it.get("quantity", 1)) * float(it.get("unit_price_ht", 0)) for it in items)
+    tot_tva = sum(float(it.get("quantity", 1)) * float(it.get("unit_price_ht", 0)) * (float(it.get("vat_rate", default_vat)) / 100.0) for it in items)
+    tot_ttc = tot_ht + tot_tva
+    tot_cost = sum(float(it.get("quantity", 1)) * float(it.get("cost_ht", 0)) for it in items)
+    margin_euro = tot_ht - tot_cost
+    margin_pct = round((margin_euro / tot_ht) * 100, 1) if tot_ht > 0 else 0.0
+
+    result["total_ht"] = round(tot_ht, 2)
+    result["total_tva"] = round(tot_tva, 2)
+    result["total_ttc"] = round(tot_ttc, 2)
+    result["estimated_cost_ht"] = round(tot_cost, 2)
+    result["estimated_margin_euro"] = round(margin_euro, 2)
+    result["estimated_margin_rate"] = margin_pct
+    result["extracted_text"] = extracted_text
     result["filename"] = file.filename
-    return result
 
+    return result
 
 @router.post("/process-voice")
 async def process_voice_note(

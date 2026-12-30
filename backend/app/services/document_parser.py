@@ -1,6 +1,7 @@
-﻿import io
+import io
 import re
 import os
+import json
 import base64
 import logging
 import requests
@@ -21,22 +22,56 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-GEMINI_VISION_PROMPT = """Tu es un expert en métré BTP et chiffrage d'artisans.
-Analyse fidèlement cette image ou ce devis scanné.
-Transcris tout le texte, les désignations de travaux/fournitures, les quantités, les prix unitaires HT, les taux de TVA et le nom du client s'il est mentionné.
-Sois précis et exhaustif."""
+GEMINI_VISION_PROMPT = """Tu es un métreur-chiffreur expert du bâtiment et des travaux publics (BTP) français.
+Analyse méticuleusement cette image (devis, facture, bon de commande, carnet manuscrit ou note de chantier).
 
-def query_gemini_vision(image_bytes: bytes, mime_type: str = "image/jpeg") -> str:
-    """Appel direct REST HTTPS vers Gemini 3.5 Flash pour l'OCR / Vision."""
+Extrais fidèlement :
+1. Les informations client : Nom complet du client (ex: M. Jean DUPONT), adresse du chantier, numéro de téléphone, email.
+2. Les lignes d'ouvrages / prestations / fournitures :
+   - Désignation claire des travaux ou matériels
+   - Quantité (nombre décimal)
+   - Unité (u, h, m2, ml, forfait, ens, etc.)
+   - Prix unitaire HT (si mentionné, sinon 0)
+   - Taux de TVA applicable (20.0, 10.0 ou 5.5 selon le type de travaux)
+   - Montant total HT
+
+Réponds EXCLUSIVEMENT sous forme d'un objet JSON strict valide sans texte avant ni après, avec la structure suivante :
+{
+  "client_name": "Nom du client",
+  "client_address": "Adresse complète du chantier",
+  "client_phone": "Numéro si présent",
+  "project_title": "Titre synthétique du projet",
+  "items": [
+    {
+      "reference": "REF01",
+      "title": "Désignation précise de la prestation ou fourniture",
+      "description": "Détails techniques complémentaires",
+      "quantity": 1.0,
+      "unit": "u",
+      "unit_price_ht": 0.0,
+      "vat_rate": 10.0,
+      "total_ht": 0.0
+    }
+  ],
+  "raw_transcription": "Transcription intégrale de tout le texte lisible sur le document"
+}
+"""
+
+def query_gemini_vision(image_bytes: bytes, mime_type: str = "image/jpeg") -> Dict[str, Any]:
+    """Appel direct REST vers les modèles Gemini Flash & Pro récents pour l'OCR et l'analyse visuelle BTP."""
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not api_key:
-        return ""
+        return {}
 
     img_b64 = base64.b64encode(image_bytes).decode("utf-8")
-    
-    # Modèles par ordre de priorité
-    models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash", "gemini-1.5-flash"]
-    
+    models = [
+        "gemini-flash-latest",
+        "gemini-2.5-pro",
+        "gemini-pro-latest",
+        "gemini-flash-lite-latest",
+        "gemini-2.5-flash"
+    ]
+
     for model_name in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         payload = {
@@ -55,9 +90,10 @@ def query_gemini_vision(image_bytes: bytes, mime_type: str = "image/jpeg") -> st
             ],
             "generationConfig": {
                 "temperature": 0.1,
-                "maxOutputTokens": 2048
+                "maxOutputTokens": 3000
             }
         }
+
         try:
             resp = requests.post(url, json=payload, timeout=45)
             if resp.status_code == 200:
@@ -66,17 +102,25 @@ def query_gemini_vision(image_bytes: bytes, mime_type: str = "image/jpeg") -> st
                 if candidates:
                     parts = candidates[0].get("content", {}).get("parts", [])
                     if parts and "text" in parts[0]:
-                        return parts[0]["text"].strip()
+                        raw_ans = parts[0]["text"].strip()
+                        # Nettoyer d'éventuels backticks markdown
+                        if "```json" in raw_ans:
+                            raw_ans = raw_ans.split("```json")[1].split("```")[0].strip()
+                        elif "```" in raw_ans:
+                            raw_ans = raw_ans.split("```")[1].split("```")[0].strip()
+                        try:
+                            parsed_json = json.loads(raw_ans)
+                            return parsed_json
+                        except Exception:
+                            return {"raw_transcription": raw_ans}
         except Exception as e:
             logger.warning(f"Erreur Gemini Vision ({model_name}): {e}")
-            
-    return ""
+
+    return {}
 
 def extract_text_from_pdf(pdf_bytes: bytes) -> str:
     """Extrait le texte brut ou active l'OCR Vision si c'est un PDF scanné."""
     extracted_text = []
-
-    # 1. Tentative pdfplumber pour texte vectoriel & tableaux
     if HAS_PDFPLUMBER:
         try:
             with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
@@ -94,7 +138,6 @@ def extract_text_from_pdf(pdf_bytes: bytes) -> str:
         except Exception as e:
             logger.warning(f"pdfplumber warning: {e}")
 
-    # 2. Repli pypdf
     if not extracted_text and HAS_PYPDF:
         try:
             reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
@@ -102,19 +145,13 @@ def extract_text_from_pdf(pdf_bytes: bytes) -> str:
                 t = page.extract_text() or ""
                 if t.strip():
                     extracted_text.append(t.strip())
-                # Si page scannée (image dans le PDF)
-                elif len(page.images) > 0:
-                    for img in page.images:
-                        ocr_res = query_gemini_vision(img.data, mime_type="image/jpeg")
-                        if ocr_res:
-                            extracted_text.append(ocr_res)
         except Exception as e:
             logger.warning(f"pypdf warning: {e}")
 
     return "\n".join(extracted_text).strip()
 
-def extract_text_from_image(image_bytes: bytes, filename: str = "") -> str:
-    """Extrait le texte d'une photo de devis ou carnet de chantier via Gemini Vision REST."""
+def extract_text_from_image(image_bytes: bytes, filename: str = "") -> Dict[str, Any]:
+    """Extrait et structure les données d'une image BTP via Gemini Vision."""
     try:
         image = Image.open(io.BytesIO(image_bytes))
         buffered = io.BytesIO()
@@ -122,38 +159,10 @@ def extract_text_from_image(image_bytes: bytes, filename: str = "") -> str:
         jpeg_bytes = buffered.getvalue()
     except Exception as e:
         logger.error(f"Fichier image invalide: {e}")
-        return ""
+        return {}
 
-    # 1. Appel Gemini Vision REST (Gemini 3.5 Flash)
-    text_out = query_gemini_vision(jpeg_bytes, mime_type="image/jpeg")
-    if text_out:
-        return text_out
-
-    # 2. Repli OpenAI Vision si clé configurée
-    openai_key = os.environ.get("OPENAI_API_KEY")
-    if openai_key:
-        try:
-            from openai import OpenAI
-            client = OpenAI(api_key=openai_key)
-            img_b64 = base64.b64encode(jpeg_bytes).decode("utf-8")
-            resp = client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": GEMINI_VISION_PROMPT},
-                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}}
-                        ]
-                    }
-                ],
-                max_tokens=1500
-            )
-            return (resp.choices[0].message.content or "").strip()
-        except Exception as e:
-            logger.warning(f"OpenAI Vision warning: {e}")
-
-    return ""
+    vision_data = query_gemini_vision(jpeg_bytes, mime_type="image/jpeg")
+    return vision_data
 
 def parse_structured_quote_lines(raw_text: str, default_hourly_rate: float = 65.0) -> List[Dict[str, Any]]:
     """Parse les lignes textuelles pour en extraire les ouvrages."""
@@ -163,7 +172,6 @@ def parse_structured_quote_lines(raw_text: str, default_hourly_rate: float = 65.
         r"^(.+?)\s+([0-9]+(?:[\.,][0-9]+)?)\s*(u|h|m2|m²|ml|kg|l|forfait|ens)?\s+([0-9]+(?:[\.,][0-9]{2})?)\s*(?:€)?\s*(?:([0-9]+(?:[\.,][0-9]{2})?)\s*(?:€)?)?$",
         re.IGNORECASE
     )
-
     for line in lines:
         line_str = line.strip()
         if not line_str or len(line_str) < 4:
