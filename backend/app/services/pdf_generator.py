@@ -1,4 +1,5 @@
 ﻿import io
+import json
 from datetime import datetime
 from collections import defaultdict
 from reportlab.lib.pagesizes import A4
@@ -19,12 +20,28 @@ BG_LIGHT = colors.HexColor("#f8fafc")          # Fond clair
 BG_HEADER = colors.HexColor("#f1f5f9")         # Fond en-tête tableau
 BORDER_COLOR = colors.HexColor("#cbd5e1")      # Bordures soignées
 
+def _format_date(val) -> str:
+    if not val:
+        return datetime.now().strftime("%d/%m/%Y")
+    if isinstance(val, datetime):
+        return val.strftime("%d/%m/%Y")
+    s = str(val)[:10]
+    try:
+        parts = s.split("-")
+        if len(parts) == 3:
+            return f"{parts[2]}/{parts[1]}/{parts[0]}"
+    except Exception:
+        pass
+    return s
+
 def _get_base_styles():
     styles = getSampleStyleSheet()
     styles.add(ParagraphStyle("DocTitle", fontName="Helvetica-Bold", fontSize=18, leading=22, textColor=PRIMARY_COLOR))
+    styles.add(ParagraphStyle("DocHeaderRightTitle", fontName="Helvetica-Bold", fontSize=13, leading=17, alignment=2, textColor=PRIMARY_COLOR))
+    styles.add(ParagraphStyle("DocHeaderRightDetails", fontName="Helvetica", fontSize=8.5, leading=12, alignment=2, textColor=TEXT_DARK))
     styles.add(ParagraphStyle("DocSubTitle", fontName="Helvetica", fontSize=9, leading=13, textColor=TEXT_MUTED))
     styles.add(ParagraphStyle("CompanyHeader", fontName="Helvetica-Bold", fontSize=11, leading=15, textColor=PRIMARY_COLOR))
-    styles.add(ParagraphStyle("CompanyDetails", fontName="Helvetica", fontSize=8, leading=11, textColor=TEXT_DARK))
+    styles.add(ParagraphStyle("CompanyDetails", fontName="Helvetica", fontSize=8.5, leading=12, textColor=TEXT_DARK))
     styles.add(ParagraphStyle("ClientHeader", fontName="Helvetica-Bold", fontSize=9.5, leading=13, textColor=PRIMARY_COLOR))
     styles.add(ParagraphStyle("ClientDetails", fontName="Helvetica", fontSize=8.5, leading=12, textColor=TEXT_DARK))
     styles.add(ParagraphStyle("SectionTitle", fontName="Helvetica-Bold", fontSize=10, leading=13, textColor=PRIMARY_COLOR))
@@ -35,10 +52,12 @@ def _get_base_styles():
     styles.add(ParagraphStyle("TableCellBold", fontName="Helvetica-Bold", fontSize=8.5, leading=11, textColor=TEXT_DARK))
     styles.add(ParagraphStyle("TotalLabel", fontName="Helvetica", fontSize=8.5, leading=12, textColor=TEXT_DARK))
     styles.add(ParagraphStyle("TotalValue", fontName="Helvetica-Bold", fontSize=8.5, leading=12, textColor=TEXT_DARK))
-    styles.add(ParagraphStyle("TotalTTCStrong", fontName="Helvetica-Bold", fontSize=11, leading=14, textColor=PRIMARY_COLOR))
-    styles.add(ParagraphStyle("LegalSmall", fontName="Helvetica", fontSize=6.8, leading=9.2, textColor=TEXT_MUTED))
+    styles.add(ParagraphStyle("TotalTTCStrong", fontName="Helvetica-Bold", fontSize=10.5, leading=13.5, textColor=PRIMARY_COLOR))
+    styles.add(ParagraphStyle("LegalSmall", fontName="Helvetica", fontSize=6.8, leading=9.5, textColor=TEXT_MUTED))
     styles.add(ParagraphStyle("LegalSmallBold", fontName="Helvetica-Bold", fontSize=7, leading=9.5, textColor=TEXT_DARK))
-    styles.add(ParagraphStyle("SignBoxText", fontName="Helvetica", fontSize=7.5, leading=10.5, textColor=TEXT_DARK))
+    styles.add(ParagraphStyle("SignBoxText", fontName="Helvetica", fontSize=7.5, leading=11, textColor=TEXT_DARK))
+    styles.add(ParagraphStyle("BankBoxTitle", fontName="Helvetica-Bold", fontSize=8.5, leading=12, textColor=PRIMARY_COLOR))
+    styles.add(ParagraphStyle("BankBoxText", fontName="Helvetica", fontSize=7.5, leading=11, textColor=TEXT_DARK))
     return styles
 
 def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, tva_autoliquidation: bool = False) -> bytes:
@@ -53,11 +72,13 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
     )
     styles = _get_base_styles()
     story = []
+
     sett = settings or {}
 
     # Données Entreprise
     company_name = sett.get("company_name") or "ArtisanFlow Rénovation BTP"
-    trade_type = sett.get("trade_type") or sett.get("trade") or "Plomberie - Chauffage - Électricité - Rénovation"
+    raw_trade = sett.get("trade_type") or sett.get("trade") or "Plomberie - Chauffage - Électricité - Rénovation"
+    trade_type = "Plomberie - Chauffage & Rénovation" if raw_trade.lower() == "plombier" else raw_trade.capitalize()
     company_address = sett.get("address") or "124 Avenue des Artisans, 75011 Paris"
     company_phone = sett.get("phone") or "06 12 34 56 78"
     company_email = sett.get("email") or "contact@artisanflow-btp.fr"
@@ -70,14 +91,14 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
     iban = sett.get("iban") or "FR76 1820 6002 0001 2345 6789 012"
     bic = sett.get("bic") or "AGRIFRPP"
 
-    # Données Devis
-    q_number = quote.get("quote_number") or quote.get("number") or "DEV-2026-001"
-    raw_created = quote.get("created_at") or quote.get("issue_date")
-    if isinstance(raw_created, datetime):
-        q_date = raw_created.strftime("%d/%m/%Y")
-    else:
-        q_date = datetime.now().strftime("%d/%m/%Y")
+    # Données Document
+    doc_number = str(quote.get("quote_number") or quote.get("invoice_number") or quote.get("number") or "DEV-2026-001")
+    is_deposit_invoice = "FAC-AC" in doc_number or "acompte" in str(quote.get("type", "")).lower()
+    is_invoice = doc_number.startswith("FAC") or "invoice" in str(quote.get("type", "")).lower() or is_deposit_invoice
     
+    doc_date = _format_date(quote.get("issue_date") or quote.get("created_at"))
+    due_date_str = _format_date(quote.get("due_date")) if quote.get("due_date") else "À réception"
+
     # Données Client
     client_name = quote.get("client_name") or (client or {}).get("name") or "M. Jean DUPONT"
     client_address = (client or {}).get("address") or quote.get("address") or quote.get("client_address") or "14 rue des Lilas, 75011 Paris"
@@ -96,28 +117,38 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
         styles["CompanyDetails"]
     )
 
-    is_invoice = str(q_number).startswith("FAC") or "invoice" in str(quote.get("type", "")).lower()
-    doc_type_label = "FACTURE D'ACOMPTE" if "AC30" in str(q_number) else ("FACTURE" if is_invoice else "DEVIS")
-    date_label = "Date de facturation" if is_invoice else "Date d'émission"
-    validity_or_due = f"<b>Échéance :</b> {quote.get('due_date') or '30 jours'}" if is_invoice else "<b>Durée de validité :</b> 30 jours"
+    if is_deposit_invoice:
+        doc_type_label = "FACTURE D'ACOMPTE"
+        date_label = "Date d'émission"
+        validity_or_due = f"<b>Échéance :</b> {due_date_str}"
+    elif is_invoice:
+        doc_type_label = "FACTURE"
+        date_label = "Date de facturation"
+        validity_or_due = f"<b>Échéance :</b> {due_date_str}"
+    else:
+        doc_type_label = "DEVIS"
+        date_label = "Date d'émission"
+        validity_or_due = "<b>Durée de validité :</b> 30 jours"
 
     doc_info_p = Paragraph(
-        f"<font size=16 color='#0f2a4a'><b>{doc_type_label} N° {q_number}</b></font><br/>"
-        f"<b>{date_label} :</b> {q_date}<br/>"
+        f"<font color='#0f2a4a'><b>{doc_type_label} N° {doc_number}</b></font><br/>"
+        f"<b>{date_label} :</b> {doc_date}<br/>"
         f"{validity_or_due}<br/>"
-        f"<b>Réglementation :</b> Conforme Factur-X BTP / DGFIP",
-        styles["CompanyDetails"]
+        f"<font color='#475569'><b>Réglementation :</b> Factur-X / DGFIP BTP</font>",
+        styles["DocHeaderRightDetails"]
     )
 
-    t_header = Table([[company_p, doc_info_p]], colWidths=[10.5 * cm, 8.1 * cm])
+    t_header = Table([[company_p, doc_info_p]], colWidths=[10.2 * cm, 8.4 * cm])
     t_header.setStyle(TableStyle([
         ('VALIGN', (0,0), (-1,-1), 'TOP'),
-        ('ALIGN', (1,0), (1,0), 'RIGHT'),
         ('BOTTOMPADDING', (0,0), (-1,-1), 0),
+        ('TOPPADDING', (0,0), (-1,-1), 0),
+        ('LEFTPADDING', (0,0), (-1,-1), 0),
+        ('RIGHTPADDING', (0,0), (-1,-1), 0),
     ]))
     story.append(t_header)
-    story.append(Spacer(1, 0.4 * cm))
-    story.append(HRFlowable(width="100%", thickness=1, color=PRIMARY_COLOR, spaceBefore=2, spaceAfter=8))
+    story.append(Spacer(1, 0.3 * cm))
+    story.append(HRFlowable(width="100%", thickness=1, color=PRIMARY_COLOR, spaceBefore=1, spaceAfter=6))
 
     # ========================================================
     # 2. ENCADRÉ CLIENT & LIEU DE CHANTIER
@@ -130,23 +161,24 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
         f"{f' | <b>Email :</b> {client_email}' if client_email else ''}",
         styles["ClientDetails"]
     )
-
     t_client = Table([[client_content]], colWidths=[18.6 * cm])
     t_client.setStyle(TableStyle([
         ('BACKGROUND', (0,0), (-1,-1), BG_LIGHT),
         ('BOX', (0,0), (-1,-1), 1, BORDER_COLOR),
-        ('TOPPADDING', (0,0), (-1,-1), 6),
-        ('BOTTOMPADDING', (0,0), (-1,-1), 6),
-        ('LEFTPADDING', (0,0), (-1,-1), 10),
-        ('RIGHTPADDING', (0,0), (-1,-1), 10),
+        ('TOPPADDING', (0,0), (-1,-1), 5),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 5),
+        ('LEFTPADDING', (0,0), (-1,-1), 8),
+        ('RIGHTPADDING', (0,0), (-1,-1), 8),
     ]))
     story.append(t_client)
-    story.append(Spacer(1, 0.4 * cm))
+    story.append(Spacer(1, 0.35 * cm))
 
     # ========================================================
     # 3. TABLEAU DES OUVRAGES & PRESTATIONS
     # ========================================================
-    items = quote.get("items") or []
+    raw_items = quote.get("items") or []
+    items = json.loads(raw_items) if isinstance(raw_items, str) else list(raw_items)
+
     table_data = [
         [
             Paragraph("Désignation détaillée des travaux & fournitures", styles["TableHeader"]),
@@ -164,13 +196,12 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
 
     for it in items:
         ref = it.get("reference", "")
-        title = it.get("title", "Prestation BTP")
-        desc = it.get("description", "")
-        
+        title = it.get("title") or it.get("description") or "Prestation BTP"
+        desc = it.get("description", "") if it.get("title") else ""
         full_text = f"<b>{title}</b>"
         if ref:
             full_text = f"<font color='#0284c7'><b>[{ref}]</b></font> " + full_text
-        if desc:
+        if desc and desc != title:
             full_text += f"<br/><font color='#475569'>{desc}</font>"
 
         qty = float(it.get("quantity") or 1.0)
@@ -180,7 +211,7 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
         line_tot = float(it.get("total_ht") or (qty * pu))
 
         calc_total_ht += line_tot
-        line_tva = line_tot * (tva_rate / 100.0)
+        line_tva = round(line_tot * (tva_rate / 100.0), 2)
         vat_breakdown[tva_rate]["base_ht"] += line_tot
         vat_breakdown[tva_rate]["amount_tva"] += line_tva
 
@@ -202,22 +233,20 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
         ('VALIGN', (0,0), (-1,-1), 'TOP'),
         ('GRID', (0,0), (-1,-1), 0.5, BORDER_COLOR),
         ('ROWBACKGROUNDS', (0,1), (-1,-1), [colors.white, BG_LIGHT]),
-        ('TOPPADDING', (0,0), (-1,-1), 5),
-        ('BOTTOMPADDING', (0,0), (-1,-1), 5),
-        ('LEFTPADDING', (0,0), (-1,-1), 6),
-        ('RIGHTPADDING', (0,0), (-1,-1), 6),
+        ('TOPPADDING', (0,0), (-1,-1), 4),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 4),
+        ('LEFTPADDING', (0,0), (-1,-1), 5),
+        ('RIGHTPADDING', (0,0), (-1,-1), 5),
     ]))
     story.append(t_items)
-    story.append(Spacer(1, 0.4 * cm))
+    story.append(Spacer(1, 0.35 * cm))
 
     # ========================================================
     # 4. TOTAUX & VENTILATION LÉGALE DE LA TVA MULTI-TAUX (CGI)
     # ========================================================
-    tot_ht = float(quote.get("total_ht") or calc_total_ht)
-    tot_tva = float(quote.get("total_tva") or sum(v["amount_tva"] for v in vat_breakdown.values()))
-    tot_ttc = float(quote.get("total_ttc") or (tot_ht + tot_tva))
-    deposit_30 = round(tot_ttc * 0.30, 2)
-    solde_70 = round(tot_ttc - deposit_30, 2)
+    tot_ht = float(quote.get("total_ht") if quote.get("total_ht") is not None else calc_total_ht)
+    tot_tva = float(quote.get("total_tva") if quote.get("total_tva") is not None else sum(v["amount_tva"] for v in vat_breakdown.values()))
+    tot_ttc = float(quote.get("total_ttc") if quote.get("total_ttc") is not None else (tot_ht + tot_tva))
 
     # Tableau de ventilation TVA
     vat_table_data = [
@@ -233,31 +262,57 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
             Paragraph(f"{vals['base_ht']:.2f} €", styles["LegalSmall"]),
             Paragraph(f"{vals['amount_tva']:.2f} €", styles["LegalSmall"]),
         ])
+
     t_vat_summary = Table(vat_table_data, colWidths=[2.8 * cm, 3.2 * cm, 3.2 * cm])
     t_vat_summary.setStyle(TableStyle([
         ('BACKGROUND', (0,0), (-1,0), BG_HEADER),
         ('GRID', (0,0), (-1,-1), 0.5, BORDER_COLOR),
         ('ALIGN', (1,0), (-1,-1), 'RIGHT'),
-        ('TOPPADDING', (0,0), (-1,-1), 3),
-        ('BOTTOMPADDING', (0,0), (-1,-1), 3),
+        ('ALIGN', (2,0), (-1,-1), 'RIGHT'),
+        ('TOPPADDING', (0,0), (-1,-1), 2.5),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 2.5),
     ]))
 
     # Tableau Récapitulatif Financier
-    fin_table_data = [
-        [Paragraph("TOTAL GÉNÉRAL HT :", styles["TotalLabel"]), Paragraph(f"{tot_ht:.2f} €", styles["TotalValue"])],
-        [Paragraph("TOTAL TVA :", styles["TotalLabel"]), Paragraph(f"{tot_tva:.2f} €", styles["TotalValue"])],
-        [Paragraph("<b>NET À PAYER TTC :</b>", styles["TotalTTCStrong"]), Paragraph(f"<b>{tot_ttc:.2f} €</b>", styles["TotalTTCStrong"])],
-        [Paragraph("<i>Acompte 30% à la commande :</i>", styles["TotalLabel"]), Paragraph(f"<b>{deposit_30:.2f} €</b>", styles["TotalValue"])],
-        [Paragraph("<i>Solde à réception de chantier :</i>", styles["TotalLabel"]), Paragraph(f"{solde_70:.2f} €", styles["TotalValue"])],
-    ]
-    t_fin_summary = Table(fin_table_data, colWidths=[5.2 * cm, 3.6 * cm])
+    if is_deposit_invoice:
+        # Base devis exact : Marché HT = tot_ht / 0.30, Marché TVA = tot_tva / 0.30, Marché TTC = tot_ttc / 0.30
+        market_ht_est = round(tot_ht / 0.30, 2)
+        market_tva_est = round(tot_tva / 0.30, 2)
+        market_ttc_est = round(market_ht_est + market_tva_est, 2)
+        balance_due = round(market_ttc_est - tot_ttc, 2)
+        
+        fin_table_data = [
+            [Paragraph("TOTAL MARCHÉ RÉFÉRENCE TTC :", styles["TotalLabel"]), Paragraph(f"{market_ttc_est:.2f} €", styles["TotalValue"])],
+            [Paragraph("TOTAL HT ACOMPTE (30%) :", styles["TotalLabel"]), Paragraph(f"{tot_ht:.2f} €", styles["TotalValue"])],
+            [Paragraph("TOTAL TVA ACOMPTE :", styles["TotalLabel"]), Paragraph(f"{tot_tva:.2f} €", styles["TotalValue"])],
+            [Paragraph("<b>NET À PAYER CE JOUR TTC :</b>", styles["TotalTTCStrong"]), Paragraph(f"<b>{tot_ttc:.2f} €</b>", styles["TotalTTCStrong"])],
+            [Paragraph("<i>Solde restant dû sur travaux :</i>", styles["TotalLabel"]), Paragraph(f"<b>{balance_due:.2f} €</b>", styles["TotalValue"])],
+        ]
+    elif is_invoice:
+        fin_table_data = [
+            [Paragraph("TOTAL GÉNÉRAL HT :", styles["TotalLabel"]), Paragraph(f"{tot_ht:.2f} €", styles["TotalValue"])],
+            [Paragraph("TOTAL TVA :", styles["TotalLabel"]), Paragraph(f"{tot_tva:.2f} €", styles["TotalValue"])],
+            [Paragraph("<b>NET À PAYER TTC :</b>", styles["TotalTTCStrong"]), Paragraph(f"<b>{tot_ttc:.2f} €</b>", styles["TotalTTCStrong"])],
+        ]
+    else:
+        deposit_30 = round(tot_ttc * 0.30, 2)
+        solde_70 = round(tot_ttc - deposit_30, 2)
+        fin_table_data = [
+            [Paragraph("TOTAL GÉNÉRAL HT :", styles["TotalLabel"]), Paragraph(f"{tot_ht:.2f} €", styles["TotalValue"])],
+            [Paragraph("TOTAL TVA :", styles["TotalLabel"]), Paragraph(f"{tot_tva:.2f} €", styles["TotalValue"])],
+            [Paragraph("<b>NET À PAYER TTC :</b>", styles["TotalTTCStrong"]), Paragraph(f"<b>{tot_ttc:.2f} €</b>", styles["TotalTTCStrong"])],
+            [Paragraph("<i>Acompte 30% à la commande :</i>", styles["TotalLabel"]), Paragraph(f"<b>{deposit_30:.2f} €</b>", styles["TotalValue"])],
+            [Paragraph("<i>Solde à réception de chantier :</i>", styles["TotalLabel"]), Paragraph(f"{solde_70:.2f} €", styles["TotalValue"])],
+        ]
+
+    t_fin_summary = Table(fin_table_data, colWidths=[5.3 * cm, 3.5 * cm])
     t_fin_summary.setStyle(TableStyle([
         ('ALIGN', (0,0), (-1,-1), 'RIGHT'),
         ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
-        ('LINEABOVE', (0,2), (1,2), 1, PRIMARY_COLOR),
-        ('LINEBELOW', (0,2), (1,2), 1, PRIMARY_COLOR),
-        ('TOPPADDING', (0,0), (-1,-1), 3),
-        ('BOTTOMPADDING', (0,0), (-1,-1), 3),
+        ('LINEABOVE', (0,3 if is_deposit_invoice else 2), (1,3 if is_deposit_invoice else 2), 1, PRIMARY_COLOR),
+        ('LINEBELOW', (0,3 if is_deposit_invoice else 2), (1,3 if is_deposit_invoice else 2), 1, PRIMARY_COLOR),
+        ('TOPPADDING', (0,0), (-1,-1), 2.5),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 2.5),
     ]))
 
     t_recap = Table([[t_vat_summary, t_fin_summary]], colWidths=[9.4 * cm, 9.2 * cm])
@@ -267,49 +322,58 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
         ('RIGHTPADDING', (0,0), (-1,-1), 0),
     ]))
     story.append(t_recap)
-    story.append(Spacer(1, 0.4 * cm))
+    story.append(Spacer(1, 0.35 * cm))
 
     # ========================================================
-    # 5. MENTIONS LÉGALES OBLIGATOIRES BTP & ENCADRÉ SIGNATURE
+    # 5. MENTIONS LÉGALES OBLIGATOIRES BTP & ENCADRÉ PAIEMENT / SIGNATURE
     # ========================================================
     legal_text = (
+        f"<b>Régime fiscal :</b> <u>TVA acquittée sur les encaissements</u> (Art. 269 du Code Général des Impôts).<br/>"
         f"<b>Garantie Décennale & RCP :</b> {insurance_name} - Police n° <b>{insurance_policy}</b> (Zone : {coverage_area}).<br/>"
-        f"<b>Règlement :</b> Acompte de 30% ({deposit_30:.2f} €) à la signature, solde à réception de chantier.<br/>"
-        f"<b>Coordonnées bancaires :</b> IBAN : <b>{iban}</b> | BIC : <b>{bic}</b> ({bank_name}).<br/>"
-        f"<b>Pénalités de retard :</b> 3 fois le taux légal + 40 € d'indemnité forfaitaire de recouvrement (Art. L441-6 C. Com).<br/>"
-        f"<b>Réserve de propriété :</b> Les matériaux livrés restent la propriété de l'entreprise jusqu'au paiement intégral (Loi n° 80-335).<br/>"
-        f"<b>Médiation de la consommation :</b> En cas de litige, recours au médiateur de la consommation agréé (Art. L.612-1 C. Cons)."
+        f"<b>Pénalités de retard :</b> 3 fois le taux légal + 40 € d'indemnité forfaitaire pour frais de recouvrement (Art. L. 441-10 du Code de Commerce). Pas d'escompte pour paiement anticipé.<br/>"
+        f"<b>Réserve de propriété :</b> Les matériaux et fournitures restent la propriété de l'entreprise jusqu'au paiement intégral du prix convenu (Loi n° 80-335).<br/>"
+        f"<b>Médiation de la consommation :</b> En cas de litige, recours au médiateur de la consommation agréé (Art. L. 612-1 du Code de la Consommation)."
     )
 
-    sig_status = quote.get("status")
-    if sig_status in ("signed", "accepted", "invoiced"):
-        sig_box_content = (
-            "<font color='#059669'><b>✔ DEVIS ACCEPTÉ ET SIGNÉ ÉLECTRONIQUEMENT</b></font><br/>"
-            f"<b>Signataire :</b> {quote.get('signer_name') or client_name}<br/>"
-            f"<b>Horodatage eIDAS :</b> {quote.get('signed_at') or q_date}<br/>"
-            "<font color='#475569' size=6.5>Certificat cryptographique SHA-256 archivé.</font>"
+    if is_invoice:
+        right_box_content = (
+            "<font color='#0f2a4a'><b>MODALITÉS DE RÈGLEMENT :</b></font><br/>"
+            f"<b>Mode de règlement :</b> Virement bancaire<br/>"
+            f"<b>Banque :</b> {bank_name}<br/>"
+            f"<b>IBAN :</b> <font face='Helvetica-Bold'>{iban}</font><br/>"
+            f"<b>BIC :</b> {bic}<br/>"
+            f"<b>Titulaire :</b> {company_name}<br/>"
+            f"<font color='#475569' size=6.5>Indiquer impérativement la référence <b>{doc_number}</b> dans le libellé du virement.</font>"
         )
+        p_right = Paragraph(right_box_content, styles["BankBoxText"])
     else:
-        sig_box_content = (
-            "<b>BON POUR ACCORD ET COMMANDE :</b><br/>"
-            "<font size=7 color='#475569'>Date et signature précédées de la mention manuscrite obligatoire 'Bon pour accord et exécution des travaux' :</font><br/><br/><br/><br/>"
-            f"<font size=7>Fait à ....................................., le ......./......./{datetime.now().year}</font>"
-        )
+        sig_status = quote.get("status")
+        if sig_status in ("signed", "accepted", "invoiced"):
+            right_box_content = (
+                "<font color='#059669'><b>✔ DEVIS ACCEPTÉ ET SIGNÉ ÉLECTRONIQUEMENT</b></font><br/>"
+                f"<b>Signataire :</b> {quote.get('signer_name') or client_name}<br/>"
+                f"<b>Horodatage eIDAS :</b> {quote.get('signed_at') or doc_date}<br/>"
+                "<font color='#475569' size=6.5>Certificat cryptographique SHA-256 archivé.</font>"
+            )
+        else:
+            right_box_content = (
+                "<b>BON POUR ACCORD ET COMMANDE :</b><br/>"
+                "<font size=7 color='#475569'>Date et signature précédées de la mention manuscrite obligatoire <i>'Bon pour accord et exécution des travaux'</i> :</font><br/><br/><br/><br/>"
+                f"<font size=7>Fait à ....................................., le ......./......./{datetime.now().year}</font>"
+            )
+        p_right = Paragraph(right_box_content, styles["SignBoxText"])
 
     p_legal = Paragraph(legal_text, styles["LegalSmall"])
-    p_sig = Paragraph(sig_box_content, styles["SignBoxText"])
-
-    t_footer = Table([[p_legal, p_sig]], colWidths=[11.0 * cm, 7.6 * cm])
+    t_footer = Table([[p_legal, p_right]], colWidths=[10.8 * cm, 7.8 * cm])
     t_footer.setStyle(TableStyle([
         ('VALIGN', (0,0), (-1,-1), 'TOP'),
         ('BOX', (1,0), (1,0), 1, BORDER_COLOR),
         ('BACKGROUND', (1,0), (1,0), BG_LIGHT),
-        ('TOPPADDING', (1,0), (1,0), 6),
-        ('BOTTOMPADDING', (1,0), (1,0), 6),
-        ('LEFTPADDING', (1,0), (1,0), 8),
-        ('RIGHTPADDING', (1,0), (1,0), 8),
+        ('TOPPADDING', (0,0), (-1,-1), 5),
+        ('BOTTOMPADDING', (0,0), (-1,-1), 5),
+        ('LEFTPADDING', (1,0), (1,0), 7),
+        ('RIGHTPADDING', (1,0), (1,0), 7),
     ]))
-    
     story.append(KeepTogether([t_footer]))
 
     doc.build(story)
@@ -318,7 +382,8 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
 
 def generate_invoice_pdf(invoice: dict, settings: dict = None, client: dict = None) -> bytes:
     inv_copy = dict(invoice)
-    inv_copy["quote_number"] = invoice.get("number") or invoice.get("invoice_number") or "FAC-2026-001"
+    if not inv_copy.get("quote_number"):
+        inv_copy["quote_number"] = invoice.get("number") or invoice.get("invoice_number") or "FAC-2026-001"
     return generate_quote_pdf(inv_copy, settings, client)
 
 def generate_cerfa_vat_pdf(invoice: dict, settings: dict = None, client: dict = None) -> bytes:
@@ -365,17 +430,24 @@ def generate_intervention_pdf(intervention: dict, settings: dict = None, client:
 class PDFGenerator:
     def generate_quote(self, quote: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_quote_pdf(quote, settings, client)
+
     def generate_quote_pdf(self, quote: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_quote_pdf(quote, settings, client)
+
     def generate_invoice(self, invoice: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_invoice_pdf(invoice, settings, client)
+
     def generate_invoice_pdf(self, invoice: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_invoice_pdf(invoice, settings, client)
+
     def generate_cerfa_vat(self, invoice: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_cerfa_vat_pdf(invoice, settings, client)
+
     def generate_cerfa_vat_pdf(self, invoice: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_cerfa_vat_pdf(invoice, settings, client)
+
     def generate_intervention(self, intervention: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_intervention_pdf(intervention, settings, client)
+
     def generate_intervention_pdf(self, intervention: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_intervention_pdf(intervention, settings, client)

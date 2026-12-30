@@ -283,25 +283,60 @@ def sign_quote(
             "invoice_number": existing_dep["invoice_number"]
         }
     else:
-        dep_ht = round(float(res["total_ht"]) * 0.30, 2)
-        dep_tva = round(float(res["total_tva"]) * 0.30, 2)
-        dep_ttc = round(dep_ht + dep_tva, 2)
+        # Calcul multi-taux exact des lignes d'acompte
+        deposit_items = []
+        raw_items = res.get("items") or []
+        items_list = json.loads(raw_items) if isinstance(raw_items, str) else list(raw_items)
+        
+        calc_dep_ht = 0.0
+        calc_dep_tva = 0.0
+        
+        if items_list:
+            for it in items_list:
+                it_qty = float(it.get("quantity") or 1.0)
+                it_pu = float(it.get("unit_price_ht") or 0.0)
+                it_total_ht = float(it.get("total_ht") or (it_qty * it_pu))
+                it_vat_rate = float(it.get("vat_rate") or 10.0)
+                
+                line_dep_ht = round(it_total_ht * 0.30, 2)
+                line_dep_tva = round(line_dep_ht * (it_vat_rate / 100.0), 2)
+                
+                calc_dep_ht += line_dep_ht
+                calc_dep_tva += line_dep_tva
+                
+                deposit_items.append({
+                    "reference": f"AC30-{it.get('reference', 'LOT')}",
+                    "title": f"Acompte 30% - {it.get('title', 'Prestation')}",
+                    "description": f"Acompte de démarrage (30%) sur : {it.get('title', '')}",
+                    "quantity": 1,
+                    "unit": "forfait",
+                    "unit_price_ht": line_dep_ht,
+                    "vat_rate": it_vat_rate,
+                    "total_ht": line_dep_ht
+                })
+            dep_ht = round(calc_dep_ht, 2)
+            dep_tva = round(calc_dep_tva, 2)
+            dep_ttc = round(dep_ht + dep_tva, 2)
+        else:
+            dep_ht = round(float(res["total_ht"]) * 0.30, 2)
+            dep_tva = round(float(res["total_tva"]) * 0.30, 2)
+            dep_ttc = round(dep_ht + dep_tva, 2)
+            deposit_items = [{
+                "reference": "AC30-GLOBAL",
+                "title": f"Facture d'acompte de 30% selon devis {quote_number}",
+                "description": "Acompte de démarrage des travaux (30%)",
+                "quantity": 1,
+                "unit": "forfait",
+                "unit_price_ht": dep_ht,
+                "vat_rate": 10.0,
+                "total_ht": dep_ht
+            }]
 
         year = datetime.now().year
         cnt = db.execute(text("""
             SELECT COUNT(*) FROM invoices WHERE tenant_id = :tenant_id AND (number LIKE :pat OR invoice_number LIKE :pat)
         """), {"tenant_id": tenant_id, "pat": f"FAC-AC30-{year}-%"}).scalar() or 0
         inv_num = f"FAC-AC30-{year}-{(cnt + 1):03d}"
-
-        deposit_items = [{
-            "title": f"Facture d'acompte de 30% selon devis {quote_number}",
-            "description": "Acompte de démarrage des travaux (30%)",
-            "quantity": 1,
-            "unit": "forfait",
-            "unit_price_ht": dep_ht,
-            "vat_rate": 10.0,
-            "total_ht": dep_ht
-        }]
 
         inv_res = db.execute(text("""
             INSERT INTO invoices (
@@ -377,25 +412,58 @@ def generate_deposit_invoice(
 
     client_id = q_row["client_id"] or _get_or_create_client(db, tenant_id, q_row["client_name"])
 
-    dep_ht = round(float(q_row["total_ht"]) * 0.30, 2)
-    dep_tva = round(float(q_row["total_tva"]) * 0.30, 2)
-    dep_ttc = round(dep_ht + dep_tva, 2)
+    raw_items = q_row.get("items") or []
+    items_list = json.loads(raw_items) if isinstance(raw_items, str) else list(raw_items)
+    deposit_items = []
+    calc_dep_ht = 0.0
+    calc_dep_tva = 0.0
+
+    if items_list:
+        for it in items_list:
+            it_qty = float(it.get("quantity") or 1.0)
+            it_pu = float(it.get("unit_price_ht") or 0.0)
+            it_total_ht = float(it.get("total_ht") or (it_qty * it_pu))
+            it_vat_rate = float(it.get("vat_rate") or 10.0)
+            
+            line_dep_ht = round(it_total_ht * 0.30, 2)
+            line_dep_tva = round(line_dep_ht * (it_vat_rate / 100.0), 2)
+            
+            calc_dep_ht += line_dep_ht
+            calc_dep_tva += line_dep_tva
+            
+            deposit_items.append({
+                "reference": f"AC30-{it.get('reference', 'LOT')}",
+                "title": f"Acompte 30% - {it.get('title', 'Prestation')}",
+                "description": f"Acompte de démarrage (30%) sur : {it.get('title', '')}",
+                "quantity": 1,
+                "unit": "forfait",
+                "unit_price_ht": line_dep_ht,
+                "vat_rate": it_vat_rate,
+                "total_ht": line_dep_ht
+            })
+        dep_ht = round(calc_dep_ht, 2)
+        dep_tva = round(calc_dep_tva, 2)
+        dep_ttc = round(dep_ht + dep_tva, 2)
+    else:
+        dep_ht = round(float(q_row["total_ht"]) * 0.30, 2)
+        dep_tva = round(float(q_row["total_tva"]) * 0.30, 2)
+        dep_ttc = round(dep_ht + dep_tva, 2)
+        deposit_items = [{
+            "reference": "AC30-GLOBAL",
+            "title": f"Facture d'acompte de 30% selon devis {q_row['quote_number']}",
+            "description": "Acompte de démarrage des travaux (30%)",
+            "quantity": 1,
+            "unit": "forfait",
+            "unit_price_ht": dep_ht,
+            "vat_rate": 10.0,
+            "total_ht": dep_ht
+        }]
 
     year = datetime.now().year
     cnt = db.execute(text("""
         SELECT COUNT(*) FROM invoices WHERE tenant_id = :tenant_id AND (number LIKE :pat OR invoice_number LIKE :pat)
     """), {"tenant_id": tenant_id, "pat": f"FAC-AC30-{year}-%"}).scalar() or 0
     inv_num = f"FAC-AC30-{year}-{(cnt + 1):03d}"
-
-    deposit_items = [{
-        "title": f"Facture d'acompte de 30% selon devis {q_row['quote_number']}",
-        "description": "Acompte de démarrage des travaux (30%)",
-        "quantity": 1,
-        "unit": "forfait",
-        "unit_price_ht": dep_ht,
-        "vat_rate": 10.0,
-        "total_ht": dep_ht
-    }]
 
     insert_query = text("""
         INSERT INTO invoices (

@@ -101,19 +101,37 @@ def create_final_invoice_from_quote(
         final_items = list(quote_items)
 
         if deposit_inv:
-            dep_ht = float(deposit_inv.get("total_ht") or 0.0)
+            raw_dep_items = deposit_inv.get("items")
+            dep_items_list = json.loads(raw_dep_items) if isinstance(raw_dep_items, str) else (list(raw_dep_items) if raw_dep_items else [])
             dep_num = deposit_inv.get("invoice_number") or deposit_inv.get("number") or "FAC-AC30"
-            final_items.append({
-                "reference": "DED-ACOMPTE",
-                "title": f"Déduction acompte 30% perçu ({dep_num})",
-                "description": "Acompte réglé à la commande",
-                "quantity": 1,
-                "unit": "forfait",
-                "unit_price_ht": -dep_ht,
-                "vat_rate": 10.0,
-                "total_ht": -dep_ht
-            })
-            final_ht = round(total_market_ht - dep_ht, 2)
+            if dep_items_list:
+                for dit in dep_items_list:
+                    d_ht = float(dit.get("total_ht") or dit.get("unit_price_ht") or 0.0)
+                    d_rate = float(dit.get("vat_rate") or 10.0)
+                    d_title = dit.get("title", "Acompte")
+                    final_items.append({
+                        "reference": f"DED-{dit.get('reference', 'AC30')}",
+                        "title": f"Déduction : {d_title} ({dep_num})",
+                        "description": f"Déduction acompte 30% perçu",
+                        "quantity": 1,
+                        "unit": "forfait",
+                        "unit_price_ht": -d_ht,
+                        "vat_rate": d_rate,
+                        "total_ht": -d_ht
+                    })
+            else:
+                dep_ht = float(deposit_inv.get("total_ht") or 0.0)
+                final_items.append({
+                    "reference": "DED-ACOMPTE",
+                    "title": f"Déduction acompte 30% perçu ({dep_num})",
+                    "description": "Acompte réglé à la commande",
+                    "quantity": 1,
+                    "unit": "forfait",
+                    "unit_price_ht": -dep_ht,
+                    "vat_rate": 10.0,
+                    "total_ht": -dep_ht
+                })
+            final_ht = round(total_market_ht - float(deposit_inv.get("total_ht") or 0.0), 2)
             final_tva = round(total_market_tva - float(deposit_inv.get("total_tva") or 0.0), 2)
             final_ttc = round(final_ht + final_tva, 2)
         else:
@@ -248,6 +266,7 @@ def get_invoice_pdf(
         "client_address": (client_row.get("address") if client_row else None) or row.get("address") or "Adresse non renseignée",
         "client_phone": (client_row.get("phone") if client_row else None) or row.get("client_phone") or "",
         "issue_date": str(row.get("issue_date") or row.get("created_at") or ""),
+        "due_date": str(row.get("due_date") or ""),
         "total_ht": tot_ht,
         "total_tva": tot_tva,
         "total_ttc": tot_ttc,
