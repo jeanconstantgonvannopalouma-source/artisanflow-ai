@@ -2,10 +2,9 @@
 ArtisanFlow AI - Routeur Factures (Invoices)
 Gestion complète du cycle de facturation BTP : liste des factures,
 génération de la facture de solde avec déduction automatique d'acompte (30%),
-encaissement/marquage payé, export PDF facture et Cerfa TVA réduite (10% / 5.5%).
+encaissement/marquage payé, export PDF facture, export XML Factur-X 2027 et Cerfa TVA réduite (10% / 5.5%).
 Sécurisé multi-tenant avec validation de jeton JWT Supabase.
 """
-
 import io
 import json
 import uuid
@@ -15,10 +14,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text
-
 from app.database import get_db
 from app.core.auth import get_current_tenant_id
 from app.services.pdf_generator import PDFGenerator
+from app.services.facturx import generate_facturx_xml
 
 router = APIRouter(prefix="/invoices", tags=["Invoices"])
 
@@ -34,7 +33,7 @@ def get_invoices(
             text("SELECT * FROM invoices WHERE tenant_id = :t ORDER BY created_at DESC"),
             {"t": tenant_id}
         ).mappings().all()
-        
+
         invoices_list = []
         for r in rows:
             d = dict(r)
@@ -75,13 +74,11 @@ def create_final_invoice_from_quote(
             text("SELECT * FROM quotes WHERE id = :id AND tenant_id = :t"),
             {"id": quote_id, "t": tenant_id}
         ).mappings().first()
-        
+
         if not quote:
             raise HTTPException(status_code=404, detail="Devis non trouvé ou accès non autorisé.")
 
         client_id = quote.get("client_id")
-        
-        # Résolution du client
         if not client_id:
             find_client = db.execute(
                 text("SELECT id FROM clients WHERE tenant_id = :t LIMIT 1"),
@@ -89,13 +86,11 @@ def create_final_invoice_from_quote(
             ).mappings().first()
             client_id = find_client["id"] if find_client else str(uuid.uuid4())
 
-        # Vérifier si l'acompte existe pour ce devis et ce tenant
         deposit_inv = db.execute(
-            text("SELECT * FROM invoices WHERE quote_id = :qid AND tenant_id = :t AND invoice_number LIKE 'FAC-AC30-%' LIMIT 1"),
+            text("SELECT * FROM invoices WHERE quote_id = :qid AND tenant_id = :t AND (number LIKE 'FAC-AC30-%' OR invoice_number LIKE 'FAC-AC30-%') LIMIT 1"),
             {"qid": quote_id, "t": tenant_id}
         ).mappings().first()
 
-        # Lecture des prestations du devis
         raw_items = quote.get("items") or []
         quote_items = json.loads(raw_items) if isinstance(raw_items, str) else list(raw_items)
 
@@ -105,10 +100,9 @@ def create_final_invoice_from_quote(
 
         final_items = list(quote_items)
 
-        # Si un acompte a été émis, on injecte la ligne de déduction
         if deposit_inv:
             dep_ht = float(deposit_inv.get("total_ht") or 0.0)
-            dep_num = deposit_inv.get("invoice_number", "FAC-AC30")
+            dep_num = deposit_inv.get("invoice_number") or deposit_inv.get("number") or "FAC-AC30"
             final_items.append({
                 "reference": "DED-ACOMPTE",
                 "title": f"Déduction acompte 30% perçu ({dep_num})",
@@ -134,8 +128,8 @@ def create_final_invoice_from_quote(
         inv_idx = (cnt_inv["count"] if cnt_inv else 0) + 1
         year = datetime.now().year
         final_inv_num = f"FAC-{year}-{inv_idx:04d}"
-
         new_inv_id = str(uuid.uuid4())
+
         db.execute(text("""
             INSERT INTO invoices (
                 id, tenant_id, client_id, quote_id, invoice_number, number,
@@ -165,7 +159,6 @@ def create_final_invoice_from_quote(
             "items": json.dumps(final_items)
         })
 
-        # Mettre à jour le statut du devis
         db.execute(
             text("UPDATE quotes SET status = 'invoiced' WHERE id = :id AND tenant_id = :t"),
             {"id": quote_id, "t": tenant_id}
@@ -198,19 +191,20 @@ def mark_invoice_as_paid(
 ):
     """Marque une facture comme payée (accès strictement restreint au tenant propriétaire)."""
     row = db.execute(
-        text("SELECT id FROM invoices WHERE id = :id AND tenant_id = :t"),
+        text("SELECT id, invoice_number, number FROM invoices WHERE id = :id AND tenant_id = :t"),
         {"id": invoice_id, "t": tenant_id}
-    ).fetchone()
-    
+    ).mappings().first()
+
     if not row:
         raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
-    
+
     db.execute(
         text("UPDATE invoices SET status = 'paid', is_paid = true, amount_due_cents = 0 WHERE id = :id AND tenant_id = :t"),
         {"id": invoice_id, "t": tenant_id}
     )
     db.commit()
-    return {"status": "success", "message": "Facture marquée comme payée avec succès."}
+
+    return {"status": "success", "message": f"Facture {row.get('invoice_number') or row.get('number')} marquée comme payée avec succès."}
 
 
 @router.get("/{invoice_id}/pdf")
@@ -224,10 +218,10 @@ def get_invoice_pdf(
         text("SELECT * FROM invoices WHERE id = :id AND tenant_id = :t"),
         {"id": invoice_id, "t": tenant_id}
     ).mappings().first()
-    
+
     if not row:
         raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
-    
+
     comp_row = db.execute(
         text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
         {"t": tenant_id}
@@ -264,10 +258,50 @@ def get_invoice_pdf(
     gen = PDFGenerator()
     pdf_bytes = gen.generate_invoice_pdf(data, company, dict(client_row) if client_row else {})
     num = data["invoice_number"].replace('/', '_')
+
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
         headers={"Content-Disposition": f"inline; filename=Facture_{num}.pdf"}
+    )
+
+
+@router.get("/{invoice_id}/facturx-xml")
+def get_invoice_facturx_xml(
+    invoice_id: str,
+    tenant_id: str = Depends(get_current_tenant_id),
+    db: Session = Depends(get_db)
+):
+    """Télécharge le fichier XML Factur-X officiel (Norme EN 16931 / UN/CEFACT CII - Réforme 2027)."""
+    row = db.execute(
+        text("SELECT * FROM invoices WHERE id = :id AND tenant_id = :t"),
+        {"id": invoice_id, "t": tenant_id}
+    ).mappings().first()
+
+    if not row:
+        raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
+
+    comp_row = db.execute(
+        text("SELECT * FROM company_settings WHERE tenant_id = :t LIMIT 1"),
+        {"t": tenant_id}
+    ).mappings().first()
+    company = dict(comp_row) if comp_row else {}
+
+    client_row = None
+    if row.get("client_id"):
+        client_row = db.execute(
+            text("SELECT * FROM clients WHERE id = :cid AND tenant_id = :t LIMIT 1"),
+            {"cid": row.get("client_id"), "t": tenant_id}
+        ).mappings().first()
+
+    inv_dict = dict(row)
+    inv_num = inv_dict.get("invoice_number") or inv_dict.get("number") or f"FAC-{invoice_id[:8]}"
+    xml_bytes = generate_facturx_xml(inv_dict, company, dict(client_row) if client_row else {})
+
+    return Response(
+        content=xml_bytes,
+        media_type="application/xml; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="FacturX_{inv_num}.xml"'}
     )
 
 
@@ -278,12 +312,12 @@ def get_invoice_cerfa_pdf(
     tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    """Télécharge l'attestation Cerfa TVA simplifiée BTP (sécurisé multi-tenant)."""
+    """Télécharge l'attestation Cerfa TVA simplifiée BTP n° 13948*05 (sécurisé multi-tenant)."""
     row = db.execute(
         text("SELECT * FROM invoices WHERE id = :id AND tenant_id = :t"),
         {"id": invoice_id, "t": tenant_id}
     ).mappings().first()
-    
+
     if not row:
         raise HTTPException(status_code=404, detail="Facture introuvable ou accès non autorisé.")
 
@@ -313,6 +347,7 @@ def get_invoice_cerfa_pdf(
     gen = PDFGenerator()
     pdf_bytes = gen.generate_cerfa_vat_pdf(data, company, dict(client_row) if client_row else {})
     num = data["invoice_number"].replace('/', '_')
+
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
