@@ -248,6 +248,9 @@ export default function CatalogManager() {
                                 const costHt = item.cost_ht ?? 0;
                                 const marginEuro = item.margin_euro ?? (priceHt - costHt);
                                 const marginRate = item.margin_rate ?? (priceHt > 0 ? Math.round((marginEuro / priceHt) * 100) : 0);
+                                const isPositive = marginEuro > 0;
+                                const isNegative = marginEuro < 0;
+
                                 return (
                                     <tr key={item.id} className="hover:bg-slate-50 transition-colors">
                                         <td className="py-3 px-4">
@@ -269,7 +272,7 @@ export default function CatalogManager() {
                                             </span>
                                         </td>
                                         <td className="py-3 px-4 text-center text-slate-600 font-medium">
-                                            {item.unit === 'u' ? 'Unité' : item.unit === 'h' ? 'Heure' : item.unit}
+                                            {item.unit === 'u' ? 'Unité' : item.unit === 'h' ? 'Heure' : item.unit === 'forfait' ? 'Forfait' : item.unit}
                                         </td>
                                         <td className="py-3 px-4 text-right font-black text-slate-900">
                                             {priceHt.toFixed(2)} €
@@ -280,11 +283,21 @@ export default function CatalogManager() {
                                         <td className="py-3 px-4 text-center">
                                             <div className="inline-flex flex-col items-center">
                                                 <span className={`font-bold px-2 py-0.5 rounded text-[11px] ${
-                                                    marginRate >= 50 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                                                    priceHt === 0 
+                                                        ? 'bg-slate-100 text-slate-500'
+                                                        : marginRate >= 50 
+                                                            ? 'bg-emerald-100 text-emerald-800' 
+                                                            : marginRate > 0 
+                                                                ? 'bg-amber-100 text-amber-800' 
+                                                                : 'bg-rose-100 text-rose-800'
                                                 }`}>
-                                                    {marginRate}%
+                                                    {priceHt === 0 ? '0%' : `${marginRate}%`}
                                                 </span>
-                                                <span className="text-[10px] text-slate-400 font-medium mt-0.5">+{marginEuro.toFixed(0)}€</span>
+                                                <span className={`text-[10px] font-medium mt-0.5 ${
+                                                    isPositive ? 'text-emerald-600' : isNegative ? 'text-rose-500' : 'text-slate-400'
+                                                }`}>
+                                                    {isPositive ? `+${marginEuro.toFixed(0)}€` : `${marginEuro.toFixed(0)}€`}
+                                                </span>
                                             </div>
                                         </td>
                                         <td className="py-3 px-4 text-center">

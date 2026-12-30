@@ -1,40 +1,59 @@
 ﻿import os
 import sys
+from sqlalchemy import create_engine, text
 
-# Vérifier si un fichier .env existe
-env_path = ".env"
+# Détection automatique du dossier backend
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# 1. Vérifier si un fichier .env existe (dans backend/ ou à la racine)
+env_paths = [
+    os.path.join(BASE_DIR, ".env"),
+    os.path.join(BASE_DIR, "..", ".env"),
+    os.path.join(BASE_DIR, "app", ".env")
+]
+
 env_url = None
-if os.path.exists(env_path):
-    with open(env_path, "r", encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("DATABASE_URL="):
-                env_url = line.strip().split("DATABASE_URL=", 1)[1].strip('"\'')
-                print(f"Trouvé dans .env : {env_url[:40]}...")
+for env_path in env_paths:
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip().startswith("DATABASE_URL="):
+                    env_url = line.strip().split("DATABASE_URL=", 1)[1].strip('"\'')
+                    print(f"Trouvé dans {env_path} : {env_url[:40]}...")
+                    break
+        if env_url:
+            break
+
+# Nouvel identifiant de projet Supabase actif (issu de votre dashboard)
+PROJECT_REF = "hcfuovhihjmfcmngfldw"
+DB_PASS = "ArtisanFlow2025!!"
 
 # Liste des variantes d'URL Supabase à tester
 test_urls = []
 if env_url:
     test_urls.append(("Depuis .env", env_url))
 
-# 1. Pooler Session / Transaction
+# 1. Pooler Supabase Transaction / Session (Port 6543) - Régions courantes
 test_urls.append((
-    "Pooler Supabase (Port 6543)",
-    "postgresql+pg8000://postgres.hylsdunreunmhbmgueis:ArtisanFlow2025!!@aws-0-eu-central-1.pooler.supabase.com:6543/postgres"
+    "Pooler Supabase (Port 6543 - eu-central-1)",
+    f"postgresql+pg8000://postgres.{PROJECT_REF}:{DB_PASS}@aws-0-eu-central-1.pooler.supabase.com:6543/postgres"
+))
+test_urls.append((
+    "Pooler Supabase (Port 6543 - eu-west-3 Paris)",
+    f"postgresql+pg8000://postgres.{PROJECT_REF}:{DB_PASS}@aws-0-eu-west-3.pooler.supabase.com:6543/postgres"
 ))
 
-# 2. Pooler Session (Port 5432)
+# 2. Pooler Supabase Session (Port 5432)
 test_urls.append((
-    "Pooler Supabase (Port 5432)",
-    "postgresql+pg8000://postgres.hylsdunreunmhbmgueis:ArtisanFlow2025!!@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
+    "Pooler Supabase (Port 5432 - eu-central-1)",
+    f"postgresql+pg8000://postgres.{PROJECT_REF}:{DB_PASS}@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
 ))
 
 # 3. Connexion Directe Supabase
 test_urls.append((
-    "Direct Supabase (db.hylsdunreunmhbmgueis.supabase.co)",
-    "postgresql+pg8000://postgres:ArtisanFlow2025!!@db.hylsdunreunmhbmgueis.supabase.co:5432/postgres"
+    f"Direct Supabase (db.{PROJECT_REF}.supabase.co)",
+    f"postgresql+pg8000://postgres:{DB_PASS}@db.{PROJECT_REF}.supabase.co:5432/postgres"
 ))
-
-from sqlalchemy import create_engine, text
 
 valid_url = None
 
@@ -53,7 +72,9 @@ for name, url in test_urls:
         print(f"❌ Échec ({name}) : {e}")
 
 if valid_url:
-    # Réécriture propre de app/database.py avec l'URL validée
+    # Chemin absolu vers app/database.py
+    target_db_path = os.path.join(BASE_DIR, "app", "database.py")
+    
     db_file_content = f'''import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
@@ -76,8 +97,9 @@ def get_db():
     finally:
         db.close()
 '''
-    with open(os.path.join("app", "database.py"), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.dirname(target_db_path), exist_ok=True)
+    with open(target_db_path, "w", encoding="utf-8") as f:
         f.write(db_file_content)
-    print("\n🎉 app/database.py a été configuré avec l'URL 100% fonctionnelle !")
+    print(f"\n🎉 {target_db_path} a été configuré avec l'URL 100% fonctionnelle !")
 else:
-    print("\n⚠️ Aucune des routes automatiques n'a répondu. Vérifiez si votre projet Supabase n'est pas en pause dans votre console Supabase.")
+    print("\n⚠️ Aucune des routes automatiques n'a répondu. Vérifiez votre mot de passe Supabase ou l'URL de pooler dans les paramètres Supabase (Project Settings > Database).")
