@@ -96,11 +96,16 @@ def generate_quote_pdf(quote: dict, settings: dict = None, client: dict = None, 
         styles["CompanyDetails"]
     )
 
+    is_invoice = str(q_number).startswith("FAC") or "invoice" in str(quote.get("type", "")).lower()
+    doc_type_label = "FACTURE D'ACOMPTE" if "AC30" in str(q_number) else ("FACTURE" if is_invoice else "DEVIS")
+    date_label = "Date de facturation" if is_invoice else "Date d'émission"
+    validity_or_due = f"<b>Échéance :</b> {quote.get('due_date') or '30 jours'}" if is_invoice else "<b>Durée de validité :</b> 30 jours"
+
     doc_info_p = Paragraph(
-        f"<font size=16 color='#0f2a4a'><b>DEVIS N° {q_number}</b></font><br/>"
-        f"<b>Date d'émission :</b> {q_date}<br/>"
-        f"<b>Durée de validité :</b> 30 jours<br/>"
-        f"<b>Réglementation :</b> Conforme BTP / DTU / Factur-X",
+        f"<font size=16 color='#0f2a4a'><b>{doc_type_label} N° {q_number}</b></font><br/>"
+        f"<b>{date_label} :</b> {q_date}<br/>"
+        f"{validity_or_due}<br/>"
+        f"<b>Réglementation :</b> Conforme Factur-X BTP / DGFIP",
         styles["CompanyDetails"]
     )
 
@@ -360,9 +365,17 @@ def generate_intervention_pdf(intervention: dict, settings: dict = None, client:
 class PDFGenerator:
     def generate_quote(self, quote: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_quote_pdf(quote, settings, client)
+    def generate_quote_pdf(self, quote: dict, settings: dict = None, client: dict = None) -> bytes:
+        return generate_quote_pdf(quote, settings, client)
     def generate_invoice(self, invoice: dict, settings: dict = None, client: dict = None) -> bytes:
+        return generate_invoice_pdf(invoice, settings, client)
+    def generate_invoice_pdf(self, invoice: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_invoice_pdf(invoice, settings, client)
     def generate_cerfa_vat(self, invoice: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_cerfa_vat_pdf(invoice, settings, client)
+    def generate_cerfa_vat_pdf(self, invoice: dict, settings: dict = None, client: dict = None) -> bytes:
+        return generate_cerfa_vat_pdf(invoice, settings, client)
     def generate_intervention(self, intervention: dict, settings: dict = None, client: dict = None) -> bytes:
+        return generate_intervention_pdf(intervention, settings, client)
+    def generate_intervention_pdf(self, intervention: dict, settings: dict = None, client: dict = None) -> bytes:
         return generate_intervention_pdf(intervention, settings, client)
