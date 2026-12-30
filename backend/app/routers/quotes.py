@@ -13,7 +13,6 @@ from app.core.auth import get_current_tenant_id
 
 router = APIRouter(prefix="/quotes", tags=["quotes"])
 
-
 class QuoteItem(BaseModel):
     reference: Optional[str] = ""
     title: str
@@ -25,24 +24,56 @@ class QuoteItem(BaseModel):
     vat_rate: float = 10.0
     total_ht: float
 
-
 class CreateQuoteRequest(BaseModel):
     client_id: Optional[str] = None
     client_name: str = "Client Particulier"
     client_phone: Optional[str] = ""
     client_email: Optional[str] = ""
     address: Optional[str] = ""
+    client_address: Optional[str] = ""
     items: List[QuoteItem] = []
     total_ht: Optional[float] = None
     total_tva: Optional[float] = None
     total_ttc: Optional[float] = None
-
 
 class SignQuoteRequest(BaseModel):
     client_signature: Optional[str] = None
     signed_name: Optional[str] = None
     signer_name: Optional[str] = None
 
+def _get_or_create_client(db: Session, tenant_id: str, client_name: str, address: str = "", phone: str = "", email: str = "") -> Optional[str]:
+    """Trouve ou crée automatiquement le client dans la table clients."""
+    clean_name = (client_name or "").strip()
+    if not clean_name:
+        clean_name = "Client Particulier"
+    
+    # 1. Recherche par nom
+    existing = db.execute(
+        text("SELECT id FROM clients WHERE tenant_id = :t AND (name ILIKE :n OR client_name ILIKE :n) LIMIT 1"),
+        {"t": tenant_id, "n": f"%{clean_name}%"}
+    ).mappings().first()
+    
+    if existing:
+        return str(existing["id"])
+    
+    # 2. Création du client
+    try:
+        res = db.execute(text("""
+            INSERT INTO clients (tenant_id, name, client_name, address, phone, email)
+            VALUES (:t, :n, :n, :a, :p, :e)
+            RETURNING id
+        """), {
+            "t": tenant_id,
+            "n": clean_name,
+            "a": address or "",
+            "p": phone or "",
+            "e": email or ""
+        }).fetchone()
+        db.commit()
+        return str(res[0]) if res else None
+    except Exception as e:
+        db.rollback()
+        return None
 
 @router.get("/")
 def get_quotes(
@@ -51,7 +82,7 @@ def get_quotes(
 ):
     query = text("""
         SELECT id, tenant_id, client_id, client_name, quote_number,
-               total_ht, total_tva, total_ttc, status, signed_at, items, created_at
+               total_ht, total_tva, total_ttc, status, signed_at, signer_name, items, created_at
         FROM quotes
         WHERE tenant_id = :tenant_id
         ORDER BY created_at DESC
@@ -78,26 +109,25 @@ def get_quotes(
         results.append(d)
     return results
 
-
 @router.get("/{quote_id}")
 def get_single_quote(
     quote_id: str,
     db: Session = Depends(get_db)
 ):
     """
-    Récupère les détails d'un devis pour affichage sur le portail de signature client.
-    Accessible publiquement par l'identifiant unique du devis (UUID).
+    Récupère les détails d'un devis pour affichage sur le portail de signature client eIDAS.
+    Accessible par l'UUID unique du devis.
     """
     query = text("""
         SELECT id, tenant_id, client_id, client_name, quote_number,
-               total_ht, total_tva, total_ttc, status, signed_at, items, created_at
+               total_ht, total_tva, total_ttc, status, signed_at, signer_name, items, created_at
         FROM quotes
         WHERE id = :quote_id
     """)
     row = db.execute(query, {"quote_id": quote_id}).mappings().first()
     if not row:
         raise HTTPException(status_code=404, detail="Devis non trouvé ou lien expiré")
-
+    
     d = dict(row)
     d["id"] = str(d["id"])
     d["tenant_id"] = str(d["tenant_id"])
@@ -107,6 +137,14 @@ def get_single_quote(
         d["created_at"] = str(d["created_at"])
     if d.get("signed_at"):
         d["signed_at"] = str(d["signed_at"])
+
+    # Récupération de l'adresse du client
+    client_addr = ""
+    if d.get("client_id"):
+        c_row = db.execute(text("SELECT address FROM clients WHERE id = :cid"), {"cid": d["client_id"]}).mappings().first()
+        if c_row and c_row.get("address"):
+            client_addr = c_row["address"]
+    d["client_address"] = client_addr or "Sur site / Adresse de chantier"
 
     # Normalisation des items pour le frontend
     raw_items = d.get("items")
@@ -120,7 +158,6 @@ def get_single_quote(
     else:
         parsed_items = []
 
-    # Formatage uniforme
     formatted_items = []
     for it in parsed_items:
         formatted_items.append({
@@ -133,15 +170,13 @@ def get_single_quote(
         })
     d["items"] = formatted_items
 
-    # Informations complémentaires de l'entreprise
+    # Informations d'entreprise
     comp = db.execute(
         text("SELECT company_name, trade_type, siret, address, phone, email, insurance_name, insurance_policy FROM company_settings WHERE tenant_id = :t LIMIT 1"),
         {"t": d["tenant_id"]}
     ).mappings().first()
     d["company"] = dict(comp) if comp else {}
-
     return d
-
 
 @router.post("/")
 def create_quote(
@@ -157,10 +192,16 @@ def create_quote(
     tot_tva = payload.total_tva if payload.total_tva is not None else round(calc_tva, 2)
     tot_ttc = payload.total_ttc if payload.total_ttc is not None else round(calc_ttc, 2)
 
+    # Récupération / Création automatique du client
+    client_id = payload.client_id
+    if not client_id and payload.client_name:
+        addr = payload.address or payload.client_address or ""
+        client_id = _get_or_create_client(db, tenant_id, payload.client_name, addr, payload.client_phone or "", payload.client_email or "")
+
     year = datetime.now().year
     cnt_query = text("""
         SELECT COUNT(*) FROM quotes
-        WHERE tenant_id = :tenant_id AND quote_number LIKE :pattern
+        WHERE tenant_id = :tenant_id AND (quote_number LIKE :pattern OR number LIKE :pattern)
     """)
     cnt = db.execute(cnt_query, {"tenant_id": tenant_id, "pattern": f"DEV-{year}-%"}).scalar() or 0
     quote_number = f"DEV-{year}-{(cnt + 1):03d}"
@@ -169,14 +210,13 @@ def create_quote(
     items_json = json.dumps(items_list, ensure_ascii=False)
 
     insert_query = text("""
-        INSERT INTO quotes (tenant_id, client_id, client_name, quote_number, total_ht, total_tva, total_ttc, status, items)
-        VALUES (:tenant_id, :client_id, :client_name, :quote_number, :total_ht, :total_tva, :total_ttc, 'draft', :items)
+        INSERT INTO quotes (tenant_id, client_id, client_name, quote_number, number, total_ht, total_tva, total_ttc, status, items)
+        VALUES (:tenant_id, :client_id, :client_name, :quote_number, :quote_number, :total_ht, :total_tva, :total_ttc, 'draft', :items)
         RETURNING id
     """)
-
     res = db.execute(insert_query, {
         "tenant_id": tenant_id,
-        "client_id": payload.client_id,
+        "client_id": client_id,
         "client_name": payload.client_name or "Client Particulier",
         "quote_number": quote_number,
         "total_ht": tot_ht,
@@ -195,7 +235,6 @@ def create_quote(
         "message": f"Devis {quote_number} créé avec succès !"
     }
 
-
 @router.post("/{quote_id}/sign")
 def sign_quote(
     quote_id: str,
@@ -203,14 +242,17 @@ def sign_quote(
     db: Session = Depends(get_db)
 ):
     now = datetime.now(timezone.utc)
+    signer = payload.signer_name or payload.signed_name or "Client"
+
     query = text("""
         UPDATE quotes
-        SET status = 'signed', signed_at = :now
+        SET status = 'signed', signed_at = :now, signer_name = :signer
         WHERE id = :quote_id
         RETURNING id, tenant_id, quote_number, client_id, client_name, total_ht, total_tva, total_ttc
     """)
     res = db.execute(query, {
         "now": now,
+        "signer": signer,
         "quote_id": quote_id
     }).mappings().first()
 
@@ -219,8 +261,16 @@ def sign_quote(
 
     tenant_id = str(res["tenant_id"])
     quote_number = res["quote_number"]
+    client_name = res["client_name"] or "Client Particulier"
+    client_id = res["client_id"]
 
-    # Création / Vérification de la facture d'acompte 30% liée
+    # Si client_id est absent, on crée/rapproche le client
+    if not client_id:
+        client_id = _get_or_create_client(db, tenant_id, client_name)
+        if client_id:
+            db.execute(text("UPDATE quotes SET client_id = :cid WHERE id = :qid"), {"cid": client_id, "qid": quote_id})
+
+    # Vérification ou Création de la Facture d'acompte 30%
     existing_dep = db.execute(
         text("SELECT id, invoice_number FROM invoices WHERE quote_id = :qid AND tenant_id = :t LIMIT 1"),
         {"qid": quote_id, "t": tenant_id}
@@ -236,8 +286,8 @@ def sign_quote(
         dep_ht = round(float(res["total_ht"]) * 0.30, 2)
         dep_tva = round(float(res["total_tva"]) * 0.30, 2)
         dep_ttc = round(dep_ht + dep_tva, 2)
-        year = datetime.now().year
 
+        year = datetime.now().year
         cnt = db.execute(text("""
             SELECT COUNT(*) FROM invoices WHERE tenant_id = :tenant_id AND (number LIKE :pat OR invoice_number LIKE :pat)
         """), {"tenant_id": tenant_id, "pat": f"FAC-AC30-{year}-%"}).scalar() or 0
@@ -256,20 +306,22 @@ def sign_quote(
         inv_res = db.execute(text("""
             INSERT INTO invoices (
                 tenant_id, client_id, quote_id, client_name, number, invoice_number,
+                issue_date, due_date,
                 total_ht, total_tva, total_ttc,
                 amount_ht_cents, amount_ttc_cents, vat_amount_cents, amount_due_cents, amount_paid_cents,
                 vat_rate, status, items
             ) VALUES (
                 :tenant_id, :client_id, :quote_id, :client_name, :number, :number,
+                CURRENT_DATE, (CURRENT_DATE + INTERVAL '30 days'),
                 :total_ht, :total_tva, :total_ttc,
                 :ht_cents, :ttc_cents, :tva_cents, :due_cents, 0,
                 10.0, 'draft', :items
             ) RETURNING id
         """), {
             "tenant_id": tenant_id,
-            "client_id": res["client_id"],
+            "client_id": client_id,
             "quote_id": quote_id,
-            "client_name": res["client_name"],
+            "client_name": client_name,
             "number": inv_num,
             "total_ht": dep_ht,
             "total_tva": dep_tva,
@@ -295,7 +347,6 @@ def sign_quote(
         "deposit_invoice": deposit_invoice
     }
 
-
 @router.post("/{quote_id}/generate-deposit")
 def generate_deposit_invoice(
     quote_id: str,
@@ -310,7 +361,6 @@ def generate_deposit_invoice(
     if not q_row:
         raise HTTPException(status_code=404, detail="Devis non trouvé")
 
-    # Vérifier si déjà existant
     existing = db.execute(
         text("SELECT id, invoice_number, total_ttc FROM invoices WHERE quote_id = :qid AND tenant_id = :t LIMIT 1"),
         {"qid": quote_id, "t": tenant_id}
@@ -324,6 +374,8 @@ def generate_deposit_invoice(
             "total_ttc": float(existing["total_ttc"]),
             "message": f"Facture d'acompte {existing['invoice_number']} déjà existante."
         }
+
+    client_id = q_row["client_id"] or _get_or_create_client(db, tenant_id, q_row["client_name"])
 
     dep_ht = round(float(q_row["total_ht"]) * 0.30, 2)
     dep_tva = round(float(q_row["total_tva"]) * 0.30, 2)
@@ -348,11 +400,13 @@ def generate_deposit_invoice(
     insert_query = text("""
         INSERT INTO invoices (
             tenant_id, client_id, quote_id, client_name, number, invoice_number,
+            issue_date, due_date,
             total_ht, total_tva, total_ttc,
             amount_ht_cents, amount_ttc_cents, vat_amount_cents, amount_due_cents, amount_paid_cents,
             vat_rate, status, items
         ) VALUES (
             :tenant_id, :client_id, :quote_id, :client_name, :number, :number,
+            CURRENT_DATE, (CURRENT_DATE + INTERVAL '30 days'),
             :total_ht, :total_tva, :total_ttc,
             :ht_cents, :ttc_cents, :tva_cents, :due_cents, 0,
             10.0, 'draft', :items
@@ -361,7 +415,7 @@ def generate_deposit_invoice(
 
     res = db.execute(insert_query, {
         "tenant_id": tenant_id,
-        "client_id": q_row["client_id"],
+        "client_id": client_id,
         "quote_id": quote_id,
         "client_name": q_row["client_name"],
         "number": inv_num,
@@ -385,7 +439,6 @@ def generate_deposit_invoice(
         "message": f"Facture d'acompte 30% {inv_num} générée avec succès"
     }
 
-
 @router.post("/{quote_id}/convert-to-invoice")
 def convert_quote_to_invoice(
     quote_id: str,
@@ -399,6 +452,8 @@ def convert_quote_to_invoice(
 
     if not q_row:
         raise HTTPException(status_code=404, detail="Devis non trouvé")
+
+    client_id = q_row["client_id"] or _get_or_create_client(db, tenant_id, q_row["client_name"])
 
     # Vérification si un acompte de 30% existe pour le déduire
     deposit_inv = db.execute(
@@ -443,11 +498,13 @@ def convert_quote_to_invoice(
     insert_query = text("""
         INSERT INTO invoices (
             tenant_id, client_id, quote_id, client_name, number, invoice_number,
+            issue_date, due_date,
             total_ht, total_tva, total_ttc,
             amount_ht_cents, amount_ttc_cents, vat_amount_cents, amount_due_cents, amount_paid_cents,
             vat_rate, status, items
         ) VALUES (
             :tenant_id, :client_id, :quote_id, :client_name, :number, :number,
+            CURRENT_DATE, (CURRENT_DATE + INTERVAL '30 days'),
             :total_ht, :total_tva, :total_ttc,
             :ht_cents, :ttc_cents, :tva_cents, :due_cents, 0,
             10.0, 'sent', :items
@@ -456,7 +513,7 @@ def convert_quote_to_invoice(
 
     res = db.execute(insert_query, {
         "tenant_id": tenant_id,
-        "client_id": q_row["client_id"],
+        "client_id": client_id,
         "quote_id": quote_id,
         "client_name": q_row["client_name"],
         "number": inv_num,
@@ -483,7 +540,6 @@ def convert_quote_to_invoice(
         "message": f"Devis {q_row['quote_number']} converti en Facture de solde {inv_num}"
     }
 
-
 @router.get("/{quote_id}/pdf")
 def get_quote_pdf(
     quote_id: str,
@@ -492,7 +548,7 @@ def get_quote_pdf(
 ):
     q_row = db.execute(text("""
         SELECT id, tenant_id, client_id, client_name, quote_number,
-               total_ht, total_tva, total_ttc, status, signed_at, items, created_at
+               total_ht, total_tva, total_ttc, status, signed_at, signer_name, items, created_at
         FROM quotes
         WHERE id = :quote_id AND tenant_id = :tenant_id
     """), {"quote_id": quote_id, "tenant_id": tenant_id}).mappings().first()
@@ -509,11 +565,11 @@ def get_quote_pdf(
 
     sett = db.execute(text("""
         SELECT company_name, trade_type, siret, vat_number, address, phone, email,
-               insurance_name, insurance_policy, google_review_url
+               insurance_name, insurance_policy, google_review_url, iban, bic
         FROM company_settings WHERE tenant_id = :tenant_id
     """), {"tenant_id": tenant_id}).mappings().first()
-
     settings_dict = dict(sett) if sett else {}
+
     client_info = {}
     if quote_dict.get("client_id"):
         c_row = db.execute(text("""
