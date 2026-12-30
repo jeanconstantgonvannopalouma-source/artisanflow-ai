@@ -309,6 +309,11 @@ export default function UploadZone({
     const resultItems = aiResult ? (aiResult.items || aiResult.detected_items || []) : [];
     const totalHT = resultItems.reduce((acc: number, item: any) => acc + (parseFloat(item.line_total_ht || item.total_ht) || (parseFloat(item.quantity || 1) * parseFloat(item.unit_price_ht || 0))), 0);
     const totalCost = resultItems.reduce((acc: number, item: any) => acc + (parseFloat(item.cost_ht || 0) * parseFloat(item.quantity || 1)), 0);
+    const totalTTC = resultItems.reduce((acc: number, item: any) => {
+        const lineHt = parseFloat(item.line_total_ht || item.total_ht) || (parseFloat(item.quantity || 1) * parseFloat(item.unit_price_ht || 0));
+        const vat = parseFloat(item.vat_rate || 10.0);
+        return acc + (lineHt * (1 + vat / 100.0));
+    }, 0);
     const estimatedMargin = totalHT > 0 ? Math.round(((totalHT - totalCost) / totalHT) * 100) : 35;
 
     return (
@@ -711,7 +716,7 @@ export default function UploadZone({
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
                         <div className="flex items-center gap-4 text-xs">
                             <span className="text-slate-500">Total HT : <strong className="text-slate-900">{totalHT.toFixed(2)} €</strong></span>
-                            <span className="text-slate-500">Total TTC : <strong className="text-blue-700 text-sm">{(totalHT * 1.10).toFixed(2)} €</strong></span>
+                            <span className="text-slate-500">Total TTC : <strong className="text-blue-700 text-sm">{totalTTC.toFixed(2)} €</strong></span>
                         </div>
 
                         <button
