@@ -211,9 +211,9 @@ def get_vat_summary(
     tenant_id: str = Depends(get_current_tenant_id),
     db: Session = Depends(get_db)
 ):
-    """Récapitulatif de TVA collectée ventilée par taux (20%, 10%, 5.5%)."""
+    """Récapitulatif de TVA collectée ventilée par taux exact (20%, 10%, 5.5%) sur articles."""
     invoices_sql = text("""
-        SELECT total_ht, total_tva, total_ttc, vat_rate, amount_ht_cents, vat_amount_cents, amount_ttc_cents, status
+        SELECT total_ht, total_tva, total_ttc, vat_rate, items, amount_ht_cents, vat_amount_cents, amount_ttc_cents, status
         FROM invoices
         WHERE tenant_id = :t
     """)
@@ -232,47 +232,79 @@ def get_vat_summary(
     }
 
     for r in rows:
-        ht = float(r["total_ht"]) if r["total_ht"] else (float(r["amount_ht_cents"] or 0) / 100.0)
-        tva = float(r["total_tva"]) if r["total_tva"] else (float(r["vat_amount_cents"] or 0) / 100.0)
-        ttc = float(r["total_ttc"]) if r["total_ttc"] else (float(r["amount_ttc_cents"] or 0) / 100.0)
-        rate = float(r["vat_rate"] or 10.0)
+        ht = float(r["total_ht"]) if r["total_ht"] is not None else (float(r["amount_ht_cents"] or 0) / 100.0)
+        tva = float(r["total_tva"]) if r["total_tva"] is not None else (float(r["vat_amount_cents"] or 0) / 100.0)
+        ttc = float(r["total_ttc"]) if r["total_ttc"] is not None else (float(r["amount_ttc_cents"] or 0) / 100.0)
         status_val = str(r["status"] or "pending").lower()
 
         total_ht += ht
         total_tva += tva
         total_ttc += ttc
 
-        if status_val in ["paid", "payee", "payé"]:
+        if status_val in ["paid", "payee", "payé", "encaissée", "encaissee"]:
             total_paid_ttc += ttc
         else:
             total_pending_ttc += ttc
 
-        if abs(rate - 20.0) < 0.5:
-            key = "20.0"
-        elif abs(rate - 5.5) < 0.5:
-            key = "5.5"
-        else:
-            key = "10.0"
+        raw_items = r.get("items")
+        items_list = []
+        if raw_items:
+            try:
+                items_list = json.loads(raw_items) if isinstance(raw_items, str) else list(raw_items)
+            except Exception:
+                items_list = []
 
-        by_rate[key]["ht"] += ht
-        by_rate[key]["tva"] += tva
-        by_rate[key]["ttc"] += ttc
+        if items_list:
+            for it in items_list:
+                it_qty = float(it.get("quantity") or 1.0)
+                it_pu = float(it.get("unit_price_ht") or 0.0)
+                it_ht = float(it.get("total_ht") if it.get("total_ht") is not None else (it_qty * it_pu))
+                it_rate = float(it.get("vat_rate") or 10.0)
+                it_tva = round(it_ht * (it_rate / 100.0), 2)
+                it_ttc = round(it_ht + it_tva, 2)
+
+                if abs(it_rate - 20.0) < 0.5:
+                    key = "20.0"
+                elif abs(it_rate - 5.5) < 0.5:
+                    key = "5.5"
+                else:
+                    key = "10.0"
+
+                by_rate[key]["ht"] += it_ht
+                by_rate[key]["tva"] += it_tva
+                by_rate[key]["ttc"] += it_ttc
+        else:
+            rate = float(r.get("vat_rate") or 10.0)
+            if abs(rate - 20.0) < 0.5:
+                key = "20.0"
+            elif abs(rate - 5.5) < 0.5:
+                key = "5.5"
+            else:
+                key = "10.0"
+
+            by_rate[key]["ht"] += ht
+            by_rate[key]["tva"] += tva
+            by_rate[key]["ttc"] += ttc
+
+    for k in by_rate:
+        by_rate[k]["ht"] = round(by_rate[k]["ht"], 2)
+        by_rate[k]["tva"] = round(by_rate[k]["tva"], 2)
+        by_rate[k]["ttc"] = round(by_rate[k]["ttc"], 2)
 
     return {
         "total_ht": round(total_ht, 2),
         "total_tva": round(total_tva, 2),
         "total_ttc": round(total_ttc, 2),
-        "total_vat": round(total_tva, 2),
         "total_tva_collectee": round(total_tva, 2),
         "total_paid_ttc": round(total_paid_ttc, 2),
         "total_pending_ttc": round(total_pending_ttc, 2),
-        "vat_20": round(by_rate["20.0"]["tva"], 2),
-        "vat_10": round(by_rate["10.0"]["tva"], 2),
-        "vat_5_5": round(by_rate["5.5"]["tva"], 2),
+        "20.0": by_rate["20.0"],
+        "10.0": by_rate["10.0"],
+        "5.5": by_rate["5.5"],
         "by_rate": {
-            "20.0": round(by_rate["20.0"]["tva"], 2),
-            "10.0": round(by_rate["10.0"]["tva"], 2),
-            "5.5": round(by_rate["5.5"]["tva"], 2)
+            "20.0": by_rate["20.0"]["tva"],
+            "10.0": by_rate["10.0"]["tva"],
+            "5.5": by_rate["5.5"]["tva"]
         },
         "details_by_rate": by_rate
     }

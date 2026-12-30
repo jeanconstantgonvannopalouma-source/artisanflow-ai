@@ -1,4 +1,5 @@
-﻿"use client";
+"use client";
+
 import React, { useEffect, useState } from "react";
 import { Euro, Clock, FileText, Bell } from "lucide-react";
 import { api } from "@/services/api";
@@ -6,6 +7,7 @@ import { api } from "@/services/api";
 export interface DashboardMetrics {
   total_revenue?: number;
   revenue?: number;
+  total_ca_ht?: number;
   total_ca?: number;
   unpaid_total?: number;
   unpaid?: number;
@@ -44,17 +46,20 @@ export function MetricCards({
   }, [propMetrics, tenantId, refreshTrigger]);
 
   const data = propMetrics || internalMetrics || {};
-
   const revenue = data.total_revenue ?? data.revenue ?? data.total_ca ?? 0;
   const unpaid = data.unpaid_total ?? data.unpaid ?? data.pending_amount ?? 0;
   const quotesCount = data.active_quotes ?? data.quotes_count ?? 0;
   const quotesTotal = data.quotes_total ?? 0;
   const remindersCount = data.pending_reminders ?? data.reminders_count ?? 0;
 
+  const formattedQuotesTotal = typeof quotesTotal === 'number'
+    ? quotesTotal.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : quotesTotal;
+
   const cards = [
-    { title: "Chiffre d'Affaires", val: revenue, unit: "€", icon: Euro, color: "bg-emerald-500", sub: "Encaissé" },
+    { title: "Chiffre d'Affaires", val: revenue, unit: "€", icon: Euro, color: "bg-emerald-500", sub: "Encaissé TTC" },
     { title: "Impayés", val: unpaid, unit: "€", icon: Clock, color: "bg-amber-500", sub: "À recouvrer" },
-    { title: "Devis en cours", val: quotesCount, unit: "", icon: FileText, color: "bg-blue-500", sub: `${quotesTotal} € total` },
+    { title: "Devis en cours", val: quotesCount, unit: "", icon: FileText, color: "bg-blue-500", sub: `${formattedQuotesTotal} € total` },
     { title: "Relances", val: remindersCount, unit: "", icon: Bell, color: "bg-violet-500", sub: "À valider" },
   ];
 
@@ -66,7 +71,7 @@ export function MetricCards({
             <div>
               <p className="text-xs font-medium text-slate-500 uppercase">{c.title}</p>
               <h3 className="text-2xl font-bold text-slate-900 mt-1">
-                {typeof c.val === 'number' ? c.val.toLocaleString('fr-FR') : c.val} {c.unit}
+                {typeof c.val === 'number' ? c.val.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : c.val} {c.unit}
               </h3>
               <p className="text-xs text-slate-400 mt-1">{c.sub}</p>
             </div>
@@ -79,4 +84,5 @@ export function MetricCards({
     </div>
   );
 }
+
 export default MetricCards;

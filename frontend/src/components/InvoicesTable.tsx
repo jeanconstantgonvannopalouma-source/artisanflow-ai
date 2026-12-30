@@ -285,17 +285,19 @@ export default function InvoicesTable({
                       <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
                         {isPaid ? (
                           <>
-                            {/* Booster Avis Google 5★ */}
-                            <a
-                              href={getWhatsAppLink(inv.client_phone, waReviewText)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-2 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold transition flex items-center gap-1"
-                              title="Demander un avis Google 5★ par WhatsApp"
-                            >
-                              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                              <span>Avis 5★</span>
-                            </a>
+                            {/* Booster Avis Google 5★ (uniquement à la réception finale des travaux / facture de solde) */}
+                            {!isDeposit && (
+                              <a
+                                href={getWhatsAppLink(inv.client_phone, waReviewText)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg text-[11px] font-bold transition flex items-center gap-1"
+                                title="Demander un avis Google 5★ par WhatsApp (fin de chantier)"
+                              >
+                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                                <span>Avis 5★</span>
+                              </a>
+                            )}
 
                             {/* Téléchargement Cerfa TVA */}
                             <button

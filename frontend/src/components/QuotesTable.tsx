@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useEffect, useMemo } from "react";
 import api, { API_BASE } from "@/services/api";
@@ -89,7 +89,7 @@ export default function QuotesTable({
     const totalTtcSum = quotes.reduce((acc, q) => acc + (Number(q.total_ttc) || 0), 0);
     const signedQuotes = quotes.filter((q) => q.status === "signed" || q.status === "accepted" || q.status === "invoiced");
     const signedTtcSum = signedQuotes.reduce((acc, q) => acc + (Number(q.total_ttc) || 0), 0);
-    const deposit30Potential = signedTtcSum * 0.30;
+    const deposit30Potential = Math.round(signedTtcSum * 0.30 * 100) / 100;
     const conversionRate = totalCount > 0 ? Math.round((signedQuotes.length / totalCount) * 100) : 0;
 
     return {
@@ -197,7 +197,7 @@ export default function QuotesTable({
         <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
           <div>
             <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Engagements Signés</div>
-            <div className="text-lg font-black text-emerald-400 mt-0.5">{metrics.signedTtcSum.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €</div>
+            <div className="text-lg font-black text-emerald-400 mt-0.5">{metrics.signedTtcSum.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</div>
           </div>
           <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
             <ShieldCheck className="w-4 h-4" />
@@ -207,7 +207,7 @@ export default function QuotesTable({
         <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
           <div>
             <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">Acomptes 30% Sécurisés</div>
-            <div className="text-lg font-black text-amber-400 mt-0.5">{metrics.deposit30Potential.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €</div>
+            <div className="text-lg font-black text-amber-400 mt-0.5">{metrics.deposit30Potential.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</div>
           </div>
           <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
             <CreditCard className="w-4 h-4" />
@@ -262,7 +262,7 @@ export default function QuotesTable({
               {quotes.map((q) => {
                 const isSigned = q.status === "signed" || q.status === "accepted";
                 const isInvoiced = q.status === "invoiced";
-                const deposit30 = (Number(q.total_ttc || 0) * 0.30);
+                const deposit30 = Math.round((Number(q.total_ttc || 0) * 0.30) * 100) / 100;
 
                 return (
                   <tr key={q.id} className="hover:bg-slate-800/40 transition">
@@ -270,23 +270,18 @@ export default function QuotesTable({
                       <FileText className="w-3.5 h-3.5 text-slate-400" />
                       <span>{q.quote_number}</span>
                     </td>
-
                     <td className="px-4 py-3 font-medium text-slate-200">
                       {q.client_name || "Client Particulier"}
                     </td>
-
                     <td className="px-4 py-3 font-mono text-slate-400">
-                      {Number(q.total_ht || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
+                      {Number(q.total_ht || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                     </td>
-
                     <td className="px-4 py-3 font-mono font-bold text-emerald-400">
-                      {Number(q.total_ttc || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
+                      {Number(q.total_ttc || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                     </td>
-
                     <td className="px-4 py-3 font-mono text-amber-300">
-                      {deposit30.toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
+                      {deposit30.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                     </td>
-
                     <td className="px-4 py-3">
                       {isSigned ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
@@ -305,7 +300,6 @@ export default function QuotesTable({
                         </span>
                       )}
                     </td>
-
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
                         {/* Copier lien de signature client */}
@@ -345,23 +339,31 @@ export default function QuotesTable({
                           <span>{sendingQuoteId === q.id ? "Envoi..." : "Email"}</span>
                         </button>
 
-                        {/* Action 1-clic : Générer Acompte 30% */}
+                        {/* Action 1-clic : Générer Acompte 30% (uniquement si signé) */}
                         <button
                           onClick={() => handleGenerateDeposit(q.id, q.quote_number)}
-                          disabled={processingId === q.id}
-                          className="inline-flex items-center gap-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-1 rounded-lg text-[11px] font-medium transition disabled:opacity-50"
-                          title="Générer immédiatement la Facture d'acompte 30%"
+                          disabled={processingId === q.id || (!isSigned && !isInvoiced)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition ${
+                            isSigned
+                              ? "bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 cursor-pointer"
+                              : "bg-slate-800/50 text-slate-500 border border-slate-800 cursor-not-allowed opacity-50"
+                          }`}
+                          title={isSigned ? "Générer immédiatement la Facture d'acompte 30%" : "Le devis doit être signé par le client avant de facturer l'acompte"}
                         >
                           <CreditCard className="w-3 h-3" />
                           <span>Acompte 30%</span>
                         </button>
 
-                        {/* Action 1-clic : Convertir en Facture de Solde */}
+                        {/* Action 1-clic : Convertir en Facture de Solde (uniquement si signé) */}
                         <button
                           onClick={() => handleConvertToFinalInvoice(q.id, q.quote_number)}
-                          disabled={processingId === q.id || isInvoiced}
-                          className="inline-flex items-center gap-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-1 rounded-lg text-[11px] font-medium transition disabled:opacity-40"
-                          title="Convertir en Facture finale (déduction automatique de l'acompte 30%)"
+                          disabled={processingId === q.id || isInvoiced || !isSigned}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition ${
+                            isSigned && !isInvoiced
+                              ? "bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 cursor-pointer"
+                              : "bg-slate-800/50 text-slate-500 border border-slate-800 cursor-not-allowed opacity-40"
+                          }`}
+                          title={isInvoiced ? "Facture finale déjà émise" : (isSigned ? "Convertir en Facture finale (déduction automatique de l'acompte 30%)" : "Le devis doit être signé par le client")}
                         >
                           <Receipt className="w-3 h-3" />
                           <span>Facturer Solde</span>
