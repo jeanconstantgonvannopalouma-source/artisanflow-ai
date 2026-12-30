@@ -141,7 +141,7 @@ export default function RemindersQueue({
               <Scale className="w-3.5 h-3.5" /> Pénalités Légales
             </span>
             <span className="text-lg font-bold text-amber-400">
-              {data.total_penalties_applicable > 0 ? + € : '0.00 €'}
+              {data.total_penalties_applicable > 0 ? `+${data.total_penalties_applicable.toFixed(2)} €` : '0.00 €'}
             </span>
           </div>
           <div className={
