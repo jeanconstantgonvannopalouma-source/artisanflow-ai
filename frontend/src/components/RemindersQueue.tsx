@@ -140,11 +140,18 @@ export default function RemindersQueue({
             <span className="text-xs text-amber-400 flex items-center gap-1 mb-1">
               <Scale className="w-3.5 h-3.5" /> Pénalités Légales
             </span>
-            <span className="text-lg font-bold text-amber-400">+{data.total_penalties_applicable.toFixed(2)} €</span>
+            <span className="text-lg font-bold text-amber-400">
+              {data.total_penalties_applicable > 0 ? + € : '0.00 €'}
+            </span>
           </div>
-          <div className="bg-gradient-to-br from-rose-950/30 to-slate-950/60 border border-rose-500/30 rounded-xl p-3.5">
-            <span className="text-xs text-rose-300 block mb-1">Total Exigible à Recouvrer</span>
-            <span className="text-lg font-black text-rose-400">{data.total_recoverable.toFixed(2)} € TTC</span>
+          <div className={
+ounded-xl p-3.5 border transition-all }>
+            <span className={	ext-xs block mb-1 }>
+              Total Exigible à Recouvrer
+            </span>
+            <span className={	ext-lg font-bold }>
+              {data.total_recoverable.toFixed(2)} € TTC
+            </span>
           </div>
         </div>
       )}

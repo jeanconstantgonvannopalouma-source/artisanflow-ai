@@ -361,9 +361,14 @@ export default function UploadZone({
             </div>
 
             {successMessage && (
-                <div className="mt-4 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl flex items-center gap-2 text-sm font-semibold">
-                    <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
-                    <span>{successMessage}</span>
+                <div className="mt-4 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl flex items-center justify-between gap-2 text-sm font-semibold">
+                    <div className="flex items-center gap-2">
+                        <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+                        <span>{successMessage}</span>
+                    </div>
+                    <button onClick={() => setSuccessMessage(null)} className="text-emerald-600 hover:text-emerald-800 p-1 rounded-lg">
+                        <X size={16} />
+                    </button>
                 </div>
             )}
 

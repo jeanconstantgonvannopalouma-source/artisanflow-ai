@@ -58,27 +58,24 @@ export function VatSummaryCard({
           </span>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-xs">
-        <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-          <div className="font-bold text-slate-700">Taux 20.0% (Standard)</div>
-          <div className="text-slate-500 text-[11px] mt-0.5">
-            HT : {(vatData["20.0"]?.ht || 0).toFixed(2)} € | TVA :{" "}
-            <strong className="text-slate-800">{(vatData["20.0"]?.tva || 0).toFixed(2)} €</strong>
-          </div>
+      <div className="space-y-2 pt-2 border-t border-slate-100 text-xs">
+        <div className="bg-slate-50 p-2 rounded-xl border border-slate-100 flex items-center justify-between">
+          <span className="font-semibold text-slate-700">20.0% (Standard)</span>
+          <span className="text-slate-500 text-[11px]">
+            HT: {(vatData["20.0"]?.ht || 0).toFixed(2)} € | TVA: <strong className="text-slate-800">{(vatData["20.0"]?.tva || 0).toFixed(2)} €</strong>
+          </span>
         </div>
-        <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-          <div className="font-bold text-blue-700">Taux 10.0% (Rénovation)</div>
-          <div className="text-slate-500 text-[11px] mt-0.5">
-            HT : {(vatData["10.0"]?.ht || 0).toFixed(2)} € | TVA :{" "}
-            <strong className="text-slate-800">{(vatData["10.0"]?.tva || 0).toFixed(2)} €</strong>
-          </div>
+        <div className="bg-slate-50 p-2 rounded-xl border border-slate-100 flex items-center justify-between">
+          <span className="font-semibold text-blue-700">10.0% (Rénovation)</span>
+          <span className="text-slate-500 text-[11px]">
+            HT: {(vatData["10.0"]?.ht || 0).toFixed(2)} € | TVA: <strong className="text-slate-800">{(vatData["10.0"]?.tva || 0).toFixed(2)} €</strong>
+          </span>
         </div>
-        <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-          <div className="font-bold text-emerald-700">Taux 5.5% (Éco-Énergie)</div>
-          <div className="text-slate-500 text-[11px] mt-0.5">
-            HT : {(vatData["5.5"]?.ht || 0).toFixed(2)} € | TVA :{" "}
-            <strong className="text-slate-800">{(vatData["5.5"]?.tva || 0).toFixed(2)} €</strong>
-          </div>
+        <div className="bg-slate-50 p-2 rounded-xl border border-slate-100 flex items-center justify-between">
+          <span className="font-semibold text-emerald-700">5.5% (Éco-Énergie)</span>
+          <span className="text-slate-500 text-[11px]">
+            HT: {(vatData["5.5"]?.ht || 0).toFixed(2)} € | TVA: <strong className="text-slate-800">{(vatData["5.5"]?.tva || 0).toFixed(2)} €</strong>
+          </span>
         </div>
       </div>
     </div>
