@@ -99,7 +99,16 @@ export default function LoginPage() {
                 required
                 autoComplete="current-password"
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={(event) =>
+            <div className="flex justify-end mt-1 mb-2">
+              <Link
+                href="/forgot-password"
+                className="text-xs font-semibold text-blue-600 hover:text-blue-700 transition"
+              >
+                Mot de passe oublié ?
+              </Link>
+            </div>
+ setPassword(event.target.value)}
                 className="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 placeholder="Ton mot de passe"
               />
