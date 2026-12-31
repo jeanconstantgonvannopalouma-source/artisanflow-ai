@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useEffect, useState } from "react";
 import { Euro, Clock, FileText, Bell } from "lucide-react";
@@ -52,35 +52,76 @@ export function MetricCards({
   const quotesTotal = data.quotes_total ?? 0;
   const remindersCount = data.pending_reminders ?? data.reminders_count ?? 0;
 
-  const formattedQuotesTotal = typeof quotesTotal === 'number'
-    ? quotesTotal.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const formattedQuotesTotal = typeof quotesTotal === "number"
+    ? quotesTotal.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : quotesTotal;
 
   const cards = [
-    { title: "Chiffre d'Affaires", val: revenue, unit: "€", icon: Euro, color: "bg-emerald-500", sub: "Encaissé TTC" },
-    { title: "Impayés", val: unpaid, unit: "€", icon: Clock, color: "bg-amber-500", sub: "À recouvrer" },
-    { title: "Devis en cours", val: quotesCount, unit: "", icon: FileText, color: "bg-blue-500", sub: `${formattedQuotesTotal} € total` },
-    { title: "Relances", val: remindersCount, unit: "", icon: Bell, color: "bg-violet-500", sub: "À valider" },
+    {
+      title: "Chiffre d'Affaires",
+      val: revenue,
+      unit: "€",
+      isCurrency: true,
+      icon: Euro,
+      color: "bg-emerald-500",
+      sub: "Encaissé TTC"
+    },
+    {
+      title: "Impayés",
+      val: unpaid,
+      unit: "€",
+      isCurrency: true,
+      icon: Clock,
+      color: "bg-amber-500",
+      sub: "À recouvrer"
+    },
+    {
+      title: "Devis en cours",
+      val: quotesCount,
+      unit: "",
+      isCurrency: false,
+      icon: FileText,
+      color: "bg-blue-500",
+      sub: `${formattedQuotesTotal} € total`
+    },
+    {
+      title: "Relances",
+      val: remindersCount,
+      unit: "",
+      isCurrency: false,
+      icon: Bell,
+      color: "bg-violet-500",
+      sub: "À valider"
+    },
   ];
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-      {cards.map((c, i) => (
-        <div key={i} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase">{c.title}</p>
-              <h3 className="text-2xl font-bold text-slate-900 mt-1">
-                {typeof c.val === 'number' ? c.val.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : c.val} {c.unit}
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">{c.sub}</p>
-            </div>
-            <div className={`${c.color} p-2 rounded-lg text-white`}>
-              <c.icon size={20} />
+      {cards.map((c, i) => {
+        const formattedVal = typeof c.val === "number"
+          ? (c.isCurrency
+              ? c.val.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+              : c.val.toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 0 })
+            )
+          : c.val;
+
+        return (
+          <div key={i} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-xs font-medium text-slate-500 uppercase">{c.title}</p>
+                <h3 className="text-2xl font-bold text-slate-900 mt-1">
+                  {formattedVal} {c.unit}
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">{c.sub}</p>
+              </div>
+              <div className={`${c.color} p-2 rounded-lg text-white`}>
+                <c.icon size={20} />
+              </div>
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

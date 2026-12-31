@@ -1,14 +1,15 @@
-"use client";
-import React, { useState, useEffect, useRef } from 'react';
-import axios from 'axios';
-import { 
-  Calendar, Clock, MapPin, Phone, MessageSquare, Navigation, 
-  CheckCircle2, AlertCircle, PlusCircle, X, Wrench, FileText, 
+﻿"use client";
+
+import React, { useState, useEffect, useRef } from "react";
+import {
+  Calendar, Clock, MapPin, Phone, MessageSquare, Navigation,
+  CheckCircle2, AlertCircle, PlusCircle, X, Wrench, FileText,
   Receipt, PenTool, Flame, ShieldCheck, ArrowRight, RotateCcw
-} from 'lucide-react';
+} from "lucide-react";
+import { api } from "@/services/api";
 
 const TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
-import { API_BASE } from '@/services/api';
+
 interface Intervention {
   id: string;
   client_id?: string;
@@ -32,25 +33,25 @@ interface Intervention {
 export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?: () => void }) {
   const [interventions, setInterventions] = useState<Intervention[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filterPeriod, setFilterPeriod] = useState<'today' | 'all' | 'urgence' | 'completed'>('today');
+  const [filterPeriod, setFilterPeriod] = useState<"today" | "all" | "urgence" | "completed">("today");
 
   // Modal Création
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({
-    title: '',
-    client_name: '',
-    client_phone: '',
-    address: '',
-    intervention_type: 'depannage',
-    scheduled_date: new Date().toISOString().split('T')[0],
-    scheduled_time: '09:00',
-    notes: ''
+    title: "",
+    client_name: "",
+    client_phone: "",
+    address: "",
+    intervention_type: "depannage",
+    scheduled_date: new Date().toISOString().split("T")[0],
+    scheduled_time: "09:00",
+    notes: ""
   });
 
   // Modal Signature PV
   const [signingItem, setSigningItem] = useState<Intervention | null>(null);
-  const [signerName, setSignerName] = useState('');
+  const [signerName, setSignerName] = useState("");
   const [signing, setSigning] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
@@ -61,7 +62,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
   const fetchInterventions = async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API_BASE}/interventions/?tenant_id=${TENANT_ID}`);
+      const res = await api.get(`/interventions/?tenant_id=${TENANT_ID}`);
       setInterventions(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
       console.error("Erreur chargement interventions:", e);
@@ -77,26 +78,28 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.title || !form.client_name) return;
+    if (!form.title.trim() || !form.client_name.trim()) return;
+
     try {
       setCreating(true);
-      await axios.post(`${API_BASE}/interventions/?tenant_id=${TENANT_ID}`, form);
+      await api.post(`/interventions/?tenant_id=${TENANT_ID}`, form);
       setShowCreateModal(false);
       setForm({
-        title: '',
-        client_name: '',
-        client_phone: '',
-        address: '',
-        intervention_type: 'depannage',
-        scheduled_date: new Date().toISOString().split('T')[0],
-        scheduled_time: '09:00',
-        notes: ''
+        title: "",
+        client_name: "",
+        client_phone: "",
+        address: "",
+        intervention_type: "depannage",
+        scheduled_date: new Date().toISOString().split("T")[0],
+        scheduled_time: "09:00",
+        notes: ""
       });
       fetchInterventions();
       if (onRefreshNeeded) onRefreshNeeded();
-    } catch (e) {
+    } catch (e: any) {
       console.error("Erreur création intervention:", e);
-      alert("Erreur lors de la création de l'intervention");
+      const msg = e?.response?.data?.detail || "Erreur lors de la création de l'intervention";
+      alert(typeof msg === "string" ? msg : JSON.stringify(msg));
     } finally {
       setCreating(false);
     }
@@ -104,24 +107,25 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
 
   const handleUpdateStatus = async (id: string, newStatus: string) => {
     try {
-      await axios.patch(`${API_BASE}/interventions/${id}/status?status=${newStatus}`);
+      await api.patch(`/interventions/${id}/status?status=${newStatus}&tenant_id=${TENANT_ID}`);
       fetchInterventions();
       if (onRefreshNeeded) onRefreshNeeded();
     } catch (e) {
-      console.error("Erreur màj statut:", e);
+      console.error("Erreur maj statut:", e);
     }
   };
 
   const handleConvertToInvoice = async (interventionId: string) => {
     try {
       setConvertingId(interventionId);
-      const res = await axios.post(`${API_BASE}/interventions/${interventionId}/convert-to-final-invoice?tenant_id=${TENANT_ID}`);
+      const res = await api.post(`/interventions/${interventionId}/convert-to-final-invoice?tenant_id=${TENANT_ID}`);
       alert(res.data.message || "Facture générée avec succès !");
       fetchInterventions();
       if (onRefreshNeeded) onRefreshNeeded();
-    } catch (e) {
+    } catch (e: any) {
       console.error("Erreur conversion facture:", e);
-      alert("Erreur lors de la conversion en facture");
+      const msg = e?.response?.data?.detail || "Erreur lors de la conversion en facture";
+      alert(typeof msg === "string" ? msg : JSON.stringify(msg));
     } finally {
       setConvertingId(null);
     }
@@ -131,32 +135,28 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
   const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    
     setIsDrawing(true);
     const rect = canvas.getBoundingClientRect();
-    const x = 'touches' in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = 'touches' in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
-    
+    const x = "touches" in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
+    const y = "touches" in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineWidth = 2.5;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#1e293b';
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#1e293b";
   };
 
   const draw = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     if (!isDrawing) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
-
     const rect = canvas.getBoundingClientRect();
-    const x = 'touches' in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = 'touches' in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
-
+    const x = "touches" in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
+    const y = "touches" in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
     ctx.lineTo(x, y);
     ctx.stroke();
   };
@@ -168,7 +168,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
   const clearCanvas = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext("2d");
     if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
   };
 
@@ -179,34 +179,35 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
     }
     try {
       setSigning(true);
-      const signatureData = canvasRef.current.toDataURL('image/png');
-      await axios.post(`${API_BASE}/interventions/${signingItem.id}/sign`, {
+      const signatureData = canvasRef.current.toDataURL("image/png");
+      await api.post(`/interventions/${signingItem.id}/sign?tenant_id=${TENANT_ID}`, {
         signature_data: signatureData,
         signer_name: signerName
       });
       setSigningItem(null);
-      setSignerName('');
+      setSignerName("");
       fetchInterventions();
       if (onRefreshNeeded) onRefreshNeeded();
-    } catch (e) {
+    } catch (e: any) {
       console.error("Erreur signature:", e);
-      alert("Erreur lors de l'enregistrement de la signature");
+      const msg = e?.response?.data?.detail || "Erreur lors de l'enregistrement de la signature";
+      alert(typeof msg === "string" ? msg : JSON.stringify(msg));
     } finally {
       setSigning(false);
     }
   };
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = new Date().toISOString().split("T")[0];
 
   const filteredInterventions = interventions.filter(it => {
-    if (filterPeriod === 'today') return it.scheduled_date === todayStr;
-    if (filterPeriod === 'urgence') return it.intervention_type?.toLowerCase() === 'urgence' || it.intervention_type?.toLowerCase() === 'depannage';
-    if (filterPeriod === 'completed') return it.status === 'completed';
+    if (filterPeriod === "today") return it.scheduled_date === todayStr;
+    if (filterPeriod === "urgence") return it.intervention_type?.toLowerCase() === "urgence" || it.intervention_type?.toLowerCase() === "depannage";
+    if (filterPeriod === "completed") return it.status === "completed";
     return true;
   });
 
   const countToday = interventions.filter(it => it.scheduled_date === todayStr).length;
-  const countUrgence = interventions.filter(it => it.intervention_type?.toLowerCase() === 'urgence').length;
+  const countUrgence = interventions.filter(it => it.intervention_type?.toLowerCase() === "urgence" || it.intervention_type?.toLowerCase() === "depannage").length;
 
   return (
     <div className="space-y-6">
@@ -227,7 +228,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
             <Flame size={24} />
           </div>
           <div>
-            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Urgences Chantier</div>
+            <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Urgences & Dépannages</div>
             <div className="text-2xl font-black text-rose-600">{countUrgence}</div>
           </div>
         </div>
@@ -239,7 +240,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
           <div>
             <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Interventions Réalisées</div>
             <div className="text-2xl font-black text-emerald-700">
-              {interventions.filter(it => it.status === 'completed').length}
+              {interventions.filter(it => it.status === "completed").length}
             </div>
           </div>
         </div>
@@ -275,26 +276,26 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
           {/* Filtres Période */}
           <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-semibold">
             <button
-              onClick={() => setFilterPeriod('today')}
-              className={`px-3.5 py-1.5 rounded-lg transition ${filterPeriod === 'today' ? 'bg-white shadow-xs text-blue-700 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
+              onClick={() => setFilterPeriod("today")}
+              className={`px-3.5 py-1.5 rounded-lg transition ${filterPeriod === "today" ? "bg-white shadow-xs text-blue-700 font-bold" : "text-slate-600 hover:text-slate-900"}`}
             >
               Aujourd'hui ({countToday})
             </button>
             <button
-              onClick={() => setFilterPeriod('all')}
-              className={`px-3.5 py-1.5 rounded-lg transition ${filterPeriod === 'all' ? 'bg-white shadow-xs text-blue-700 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
+              onClick={() => setFilterPeriod("all")}
+              className={`px-3.5 py-1.5 rounded-lg transition ${filterPeriod === "all" ? "bg-white shadow-xs text-blue-700 font-bold" : "text-slate-600 hover:text-slate-900"}`}
             >
               Tous ({interventions.length})
             </button>
             <button
-              onClick={() => setFilterPeriod('urgence')}
-              className={`px-3.5 py-1.5 rounded-lg transition ${filterPeriod === 'urgence' ? 'bg-rose-50 text-rose-700 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
+              onClick={() => setFilterPeriod("urgence")}
+              className={`px-3.5 py-1.5 rounded-lg transition ${filterPeriod === "urgence" ? "bg-rose-50 text-rose-700 font-bold" : "text-slate-600 hover:text-slate-900"}`}
             >
               Dépannages
             </button>
             <button
-              onClick={() => setFilterPeriod('completed')}
-              className={`px-3.5 py-1.5 rounded-lg transition ${filterPeriod === 'completed' ? 'bg-emerald-50 text-emerald-700 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
+              onClick={() => setFilterPeriod("completed")}
+              className={`px-3.5 py-1.5 rounded-lg transition ${filterPeriod === "completed" ? "bg-emerald-50 text-emerald-700 font-bold" : "text-slate-600 hover:text-slate-900"}`}
             >
               Terminés
             </button>
@@ -313,22 +314,22 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-6">
             {filteredInterventions.map((it) => {
-              const isCompleted = it.status === 'completed';
-              const isUrgence = it.intervention_type?.toLowerCase() === 'urgence';
-              const isChantier = it.intervention_type?.toLowerCase() === 'chantier';
+              const isCompleted = it.status === "completed";
+              const isUrgence = it.intervention_type?.toLowerCase() === "urgence" || it.intervention_type?.toLowerCase() === "depannage";
+              const isChantier = it.intervention_type?.toLowerCase() === "chantier" || it.intervention_type?.toLowerCase() === "installation";
               const mapsUrl = it.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(it.address)}` : null;
-              const phoneClean = (it.client_phone || '').replace(/[^0-9+]/g, '');
-              const whatsappUrl = phoneClean ? `https://wa.me/${phoneClean.startsWith('0') ? '33' + phoneClean.slice(1) : phoneClean}` : null;
+              const phoneClean = (it.client_phone || "").replace(/[^0-9+]/g, "");
+              const whatsappUrl = phoneClean ? `https://wa.me/${phoneClean.startsWith("0") ? "33" + phoneClean.slice(1) : phoneClean}` : null;
 
               return (
                 <div
                   key={it.id}
                   className={`rounded-2xl border p-5 flex flex-col justify-between transition-all ${
                     isCompleted
-                      ? 'bg-slate-50/70 border-slate-200 opacity-80'
+                      ? "bg-slate-50/70 border-slate-200 opacity-80"
                       : isUrgence
-                        ? 'bg-white border-rose-300 shadow-md hover:border-rose-500'
-                        : 'bg-white border-slate-200 shadow-xs hover:border-blue-400 hover:shadow-md'
+                        ? "bg-white border-rose-300 shadow-md hover:border-rose-500"
+                        : "bg-white border-slate-200 shadow-xs hover:border-blue-400 hover:shadow-md"
                   }`}
                 >
                   <div>
@@ -337,23 +338,22 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                       <div className="flex items-center gap-2">
                         <span className="flex items-center gap-1.5 text-xs font-mono font-bold text-slate-900 bg-slate-100 px-3 py-1 rounded-lg">
                           <Clock size={13} className="text-slate-500" />
-                          {it.scheduled_time || '09:00'}
+                          {it.scheduled_time || "09:00"}
                         </span>
                         <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
                           isUrgence
-                            ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                            ? "bg-rose-100 text-rose-800 border border-rose-200"
                             : isChantier
-                              ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                              : 'bg-amber-100 text-amber-800 border border-amber-200'
+                              ? "bg-blue-100 text-blue-800 border border-blue-200"
+                              : "bg-amber-100 text-amber-800 border border-amber-200"
                         }`}>
-                          {isUrgence ? '⚡ Urgence Dépannage' : isChantier ? '🏗️ Chantier Rénov.' : '🔧 Entretien / Révision'}
+                          {isUrgence ? "⚡ Urgence Dépannage" : isChantier ? "🏗️ Chantier Rénov." : "🔧 Entretien / Révision"}
                         </span>
                       </div>
-
                       <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
-                        isCompleted ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
+                        isCompleted ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"
                       }`}>
-                        {isCompleted ? '✓ Réalisé' : 'À faire'}
+                        {isCompleted ? "✓ Réalisé" : "À faire"}
                       </span>
                     </div>
 
@@ -376,13 +376,11 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                           <span className="text-slate-700 font-medium">{it.address}</span>
                         </div>
                       )}
-
                       {it.notes && (
                         <p className="text-[11px] italic text-slate-600 bg-amber-50/70 p-2.5 rounded-xl border border-amber-200/60">
                           📌 "{it.notes}"
                         </p>
                       )}
-
                       {it.signed_at && (
                         <div className="flex items-center gap-2 text-emerald-700 text-[11px] font-semibold bg-emerald-50 p-2 rounded-xl border border-emerald-200/60">
                           <ShieldCheck size={14} />
@@ -446,7 +444,6 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                           Faire Signer
                         </button>
                       )}
-
                       {!it.invoice_id ? (
                         <button
                           onClick={() => handleConvertToInvoice(it.id)}
@@ -454,7 +451,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                           className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
                         >
                           <Receipt size={13} />
-                          {convertingId === it.id ? 'Facturation...' : 'Facturer 1-Clic'}
+                          {convertingId === it.id ? "Facturation..." : "Facturer 1-Clic"}
                         </button>
                       ) : (
                         <span className="px-3 py-1.5 bg-emerald-50 text-emerald-700 rounded-xl text-xs font-bold flex items-center gap-1 border border-emerald-200">
@@ -491,7 +488,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                 <input
                   type="text"
                   required
-                  placeholder="Ex: Remplacement groupe de sécurité + débouchage"
+                  placeholder="Ex: Remplacement tableau électrique + chauffe-eau"
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
                   className="w-full p-2.5 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
@@ -529,7 +526,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                   >
                     <option value="depannage">⚡ Dépannage Urgence</option>
                     <option value="chantier">🏗️ Chantier Rénov.</option>
-                    <option value="entretien">🔧 Entretien Chaudière</option>
+                    <option value="entretien">🔧 Entretien / Révision</option>
                   </select>
                 </div>
                 <div>
@@ -549,7 +546,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                 <input
                   type="text"
                   required
-                  placeholder="Ex: M. Robert Garcia"
+                  placeholder="Ex: M. Robert Durand"
                   value={form.client_name}
                   onChange={(e) => setForm({ ...form, client_name: e.target.value })}
                   className="w-full p-2.5 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
@@ -560,7 +557,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                 <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Adresse Chantier (pour GPS)</label>
                 <input
                   type="text"
-                  placeholder="Ex: 14 Rue des Lilas, 69003 Lyon"
+                  placeholder="Ex: 14 Rue des Lilas, 75020 Paris"
                   value={form.address}
                   onChange={(e) => setForm({ ...form, address: e.target.value })}
                   className="w-full p-2.5 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none"
@@ -571,7 +568,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                 <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Consignes & Digicodes (Optionnel)</label>
                 <input
                   type="text"
-                  placeholder="Ex: Code porte A452, chaudière au sous-sol"
+                  placeholder="Ex: Code porte A452, disjoncteur au sous-sol"
                   value={form.notes}
                   onChange={(e) => setForm({ ...form, notes: e.target.value })}
                   className="w-full p-2.5 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none"
@@ -591,7 +588,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                   disabled={creating}
                   className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition"
                 >
-                  {creating ? 'Planification...' : 'Confirmer le RDV'}
+                  {creating ? "Planification..." : "Confirmer le RDV"}
                 </button>
               </div>
             </form>
@@ -612,7 +609,6 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                 <X size={20} />
               </button>
             </div>
-
             <p className="text-xs text-slate-500 mb-3">
               Faites signer le client pour attester de la bonne réalisation des travaux pour <strong className="text-slate-800">{signingItem.title}</strong>.
             </p>
@@ -673,7 +669,7 @@ export default function DispatchPlanner({ onRefreshNeeded }: { onRefreshNeeded?:
                   className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-1.5"
                 >
                   <CheckCircle2 size={15} />
-                  {signing ? 'Enregistrement...' : 'Valider & Clôturer'}
+                  {signing ? "Enregistrement..." : "Valider & Clôturer"}
                 </button>
               </div>
             </div>

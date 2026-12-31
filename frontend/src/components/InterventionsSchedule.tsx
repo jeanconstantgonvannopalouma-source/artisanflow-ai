@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { Calendar, Clock, MapPin, Phone, CheckCircle2, AlertCircle, Wrench, Navigation, PlusCircle, X, ShieldAlert } from 'lucide-react';
-import { api, API_BASE } from '@/services/api';
+﻿import React, { useState, useEffect } from "react";
+import { Calendar, Clock, MapPin, Phone, CheckCircle2, AlertCircle, Wrench, Navigation, PlusCircle, X, ShieldAlert } from "lucide-react";
+import { api } from "@/services/api";
 
 const TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
 
@@ -45,15 +45,15 @@ export default function InterventionsSchedule() {
   useEffect(() => {
     fetchInterventions();
     const handleRefresh = () => fetchInterventions();
-    window.addEventListener('refreshDashboard', handleRefresh);
-    return () => window.removeEventListener('refreshDashboard', handleRefresh);
+    window.addEventListener("refreshDashboard", handleRefresh);
+    return () => window.removeEventListener("refreshDashboard", handleRefresh);
   }, []);
 
   const handleUpdateStatus = async (id: string, newStatus: string) => {
     try {
-      await api.patch(`/interventions/${id}/status?status=${newStatus}`);
+      await api.patch(`/interventions/${id}/status?status=${newStatus}&tenant_id=${TENANT_ID}`);
       fetchInterventions();
-      window.dispatchEvent(new Event('refreshDashboard'));
+      window.dispatchEvent(new Event("refreshDashboard"));
     } catch (e) {
       console.error("Erreur mise à jour statut:", e);
     }
@@ -61,11 +61,10 @@ export default function InterventionsSchedule() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!clientName || !title) return;
+    if (!clientName.trim() || !title.trim()) return;
     setSubmitting(true);
     try {
-      await api.post(`/interventions/`, {
-        tenant_id: TENANT_ID,
+      await api.post(`/interventions/?tenant_id=${TENANT_ID}`, {
         client_name: clientName,
         client_phone: clientPhone,
         address: address,
@@ -81,10 +80,11 @@ export default function InterventionsSchedule() {
       setTitle("");
       setNotes("");
       fetchInterventions();
-      window.dispatchEvent(new Event('refreshDashboard'));
-    } catch (e) {
+      window.dispatchEvent(new Event("refreshDashboard"));
+    } catch (e: any) {
       console.error("Erreur creation intervention:", e);
-      alert("Erreur lors de la création de l'intervention. Vérifiez les champs saisis.");
+      const msg = e?.response?.data?.detail || "Erreur lors de la création de l'intervention. Vérifiez les champs saisis.";
+      alert(typeof msg === "string" ? msg : JSON.stringify(msg));
     } finally {
       setSubmitting(false);
     }
@@ -98,253 +98,243 @@ export default function InterventionsSchedule() {
     <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mt-8">
       {/* Header */}
       <div className="p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50/50">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-blue-100 text-blue-700 rounded-lg">
-            <Calendar size={22} />
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold text-slate-900">Planning & Chantiers du Jour</h2>
+            <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-0.5 rounded-full font-semibold">
+              {interventions.filter(i => i.status !== "completed").length} en attente
+            </span>
           </div>
-          <div>
-            <h3 className="text-lg font-bold text-slate-800">
-              Planning Chantiers & Dépannages du Jour
-            </h3>
-            <p className="text-xs text-slate-500">
-              Navigation GPS 1-clic, appel direct et suivi de l'avancement des interventions
-            </p>
-          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            Navigation GPS 1-clic, appel direct et suivi de l'avancement des interventions
+          </p>
         </div>
 
         <button
           onClick={() => setShowModal(true)}
-          className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-2 shadow-sm"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition"
         >
-          <PlusCircle size={15} />
-          + Planifier Intervention
+          <PlusCircle size={16} />
+          Nouvelle Intervention
         </button>
       </div>
 
       {/* Liste des Interventions */}
-      <div className="p-6">
-        {interventions.length === 0 ? (
-          <div className="text-center py-8 text-slate-400">
-            <CheckCircle2 size={36} className="mx-auto text-slate-300 mb-2" />
-            <p className="font-medium text-slate-600">Aucune intervention programmée</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {interventions.map((item) => {
-              const isCompleted = item.status === 'completed';
-              const isUrgence = item.intervention_type === 'urgence';
-              const isChantier = item.intervention_type === 'chantier';
-              const mapsUrl = item.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.address)}` : null;
+      {interventions.length === 0 ? (
+        <div className="p-8 text-center text-slate-400">
+          <Calendar size={36} className="mx-auto text-slate-300 mb-2" />
+          <p className="font-medium text-slate-600">Aucune intervention planifiée pour le moment</p>
+          <p className="text-xs text-slate-400 mt-1">Cliquez sur "Nouvelle Intervention" pour ajouter un chantier à la tournée.</p>
+        </div>
+      ) : (
+        <div className="divide-y divide-slate-100">
+          {interventions.map((item) => {
+            const isCompleted = item.status === "completed";
+            const isUrgence = item.intervention_type === "urgence" || item.intervention_type === "depannage";
+            const mapsUrl = item.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.address)}` : null;
 
-              return (
-                <div
-                  key={item.id}
-                  className={`p-5 rounded-xl border transition-all ${
-                    isCompleted
-                      ? 'bg-slate-50/70 border-slate-200 opacity-75'
-                      : isUrgence
-                        ? 'bg-white border-rose-200 shadow-sm hover:border-rose-400'
-                        : 'bg-white border-slate-200 shadow-sm hover:border-blue-400'
-                  }`}
-                >
-                  {/* Badges & Heure */}
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="flex items-center gap-1 text-xs font-mono font-bold text-slate-900 bg-slate-100 px-2.5 py-1 rounded-lg">
-                        <Clock size={13} className="text-slate-500" />
-                        {item.scheduled_time}
-                      </span>
-                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                        isUrgence 
-                          ? 'bg-rose-50 text-rose-700 border border-rose-200' 
-                          : isChantier 
-                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+            return (
+              <div
+                key={item.id}
+                className={`p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition hover:bg-slate-50/80 ${
+                  isCompleted ? "opacity-60 bg-slate-50/40" : ""
+                }`}
+              >
+                <div className="flex items-start gap-4">
+                  <div className={`p-3 rounded-xl flex flex-col items-center justify-center min-w-[64px] font-mono ${
+                    isCompleted ? "bg-slate-100 text-slate-500" : isUrgence ? "bg-rose-50 text-rose-700 font-bold border border-rose-200" : "bg-blue-50 text-blue-700 font-bold"
+                  }`}>
+                    <Clock size={16} className="mb-0.5" />
+                    <span className="text-xs">{item.scheduled_time || "09:00"}</span>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className={`font-bold text-sm ${isCompleted ? "line-through text-slate-500" : "text-slate-900"}`}>
+                        {item.title}
+                      </h4>
+                      <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
+                        isUrgence ? "bg-rose-100 text-rose-800" : "bg-slate-100 text-slate-700"
                       }`}>
-                        {isUrgence ? 'Urgence Dépannage' : isChantier ? 'Chantier Rénovation' : 'Entretien Chaudière'}
+                        {item.intervention_type}
                       </span>
                     </div>
 
-                    <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
-                      isCompleted ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-600'
-                    }`}>
-                      {isCompleted ? 'Terminé' : 'À réaliser'}
-                    </span>
-                  </div>
+                    <p className="text-xs text-slate-600 font-medium mt-0.5">
+                      Client : <span className="text-blue-600 font-semibold">{item.client_name}</span>
+                    </p>
 
-                  {/* Titre & Client */}
-                  <h4 className="font-bold text-slate-900 text-base mb-1">
-                    {item.title}
-                  </h4>
-                  <div className="text-xs font-semibold text-slate-700 mb-3">
-                    Client : <span className="text-blue-600 font-bold">{item.client_name}</span>
-                  </div>
-
-                  {/* Coordonnées & GPS */}
-                  <div className="space-y-1.5 text-xs text-slate-600 border-t border-slate-100 pt-3 mb-4">
                     {item.address && (
-                      <div className="flex items-start gap-2">
-                        <MapPin size={14} className="text-slate-400 mt-0.5 flex-shrink-0" />
-                        <span className="text-slate-600 line-clamp-1">{item.address}</span>
-                      </div>
+                      <p className="text-xs text-slate-500 flex items-center gap-1 mt-1">
+                        <MapPin size={12} className="text-slate-400" />
+                        {item.address}
+                      </p>
                     )}
+
                     {item.notes && (
-                      <p className="text-[11px] italic text-slate-500 bg-slate-50 p-2 rounded border border-slate-100">
-                        "{item.notes}"
+                      <p className="text-xs italic text-slate-400 mt-1 bg-amber-50 p-1.5 rounded border border-amber-100 inline-block">
+                        Note : {item.notes}
                       </p>
                     )}
                   </div>
+                </div>
 
-                  {/* Boutons d'Action Camionnette */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                    <div className="flex items-center gap-2">
-                      {item.client_phone && (
-                        <a
-                          href={`tel:${item.client_phone}`}
-                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors"
-                        >
-                          <Phone size={13} className="text-blue-600" />
-                          Appeler
-                        </a>
-                      )}
+                <div className="flex items-center gap-2 self-end md:self-center">
+                  {item.client_phone && (
+                    <a
+                      href={`tel:${item.client_phone}`}
+                      className="p-2 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                      title="Appeler le client"
+                    >
+                      <Phone size={18} />
+                    </a>
+                  )}
 
-                      {mapsUrl && (
-                        <a
-                          href={mapsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors border border-blue-200"
-                        >
-                          <Navigation size={13} />
-                          GPS
-                        </a>
-                      )}
-                    </div>
+                  {mapsUrl && (
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="p-2 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
+                      title="Ouvrir GPS (Google Maps)"
+                    >
+                      <Navigation size={18} />
+                    </a>
+                  )}
 
+                  {!isCompleted ? (
                     <button
-                      onClick={() => handleUpdateStatus(item.id, isCompleted ? 'scheduled' : 'completed')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                        isCompleted
-                          ? 'bg-slate-200 hover:bg-slate-300 text-slate-700'
-                          : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
-                      }`}
+                      onClick={() => handleUpdateStatus(item.id, "completed")}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-semibold transition"
                     >
                       <CheckCircle2 size={14} />
-                      {isCompleted ? 'Réactiver' : 'Marquer Terminé'}
+                      Terminer
                     </button>
-                  </div>
+                  ) : (
+                    <button
+                      onClick={() => handleUpdateStatus(item.id, "scheduled")}
+                      className="text-xs text-slate-400 hover:text-slate-600 underline"
+                    >
+                      Rouvrir
+                    </button>
+                  )}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-      {/* Modal Ajout Intervention */}
+      {/* MODAL AJOUT */}
       {showModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100">
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100">
             <div className="flex items-center justify-between mb-4">
-              <h4 className="text-lg font-bold text-slate-900">Planifier une Intervention</h4>
-              <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-700"><X size={20}/></button>
+              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                <Wrench size={18} className="text-blue-600" />
+                Planifier une intervention
+              </h3>
+              <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X size={18} />
+              </button>
             </div>
 
-            <form onSubmit={handleCreate} className="space-y-3.5">
+            <form onSubmit={handleCreate} className="space-y-3">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Motif de l'intervention</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Titre / Objet des travaux *</label>
                 <input
                   type="text"
                   required
-                  placeholder="Ex: Remplacement robinet sous évier"
+                  placeholder="Ex: Remplacement chauffe-eau"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full p-2.5 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full p-2.5 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Nom du Client *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: M. Robert Durand"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  className="w-full p-2.5 border border-slate-200 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Type</label>
-                  <select
-                    value={itype}
-                    onChange={(e) => setItype(e.target.value)}
-                    className="w-full p-2.5 border border-slate-200 rounded-lg text-sm bg-white outline-none"
-                  >
-                    <option value="urgence">Urgence Dépannage</option>
-                    <option value="chantier">Chantier Rénovation</option>
-                    <option value="entretien">Entretien Chaudière</option>
-                  </select>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Téléphone</label>
+                  <input
+                    type="tel"
+                    placeholder="06 12 34 56 78"
+                    value={clientPhone}
+                    onChange={(e) => setClientPhone(e.target.value)}
+                    className="w-full p-2.5 border border-slate-200 rounded-lg text-xs focus:outline-none"
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Heure de RDV</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Heure de RDV</label>
                   <input
                     type="time"
                     value={time}
                     onChange={(e) => setTime(e.target.value)}
-                    className="w-full p-2.5 border border-slate-200 rounded-lg text-sm outline-none"
+                    className="w-full p-2.5 border border-slate-200 rounded-lg text-xs focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Nom du Client</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: Mme Morel"
-                  value={clientName}
-                  onChange={(e) => setClientName(e.target.value)}
-                  className="w-full p-2.5 border border-slate-200 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-500"
-                />
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Type d'intervention</label>
+                <select
+                  value={itype}
+                  onChange={(e) => setItype(e.target.value)}
+                  className="w-full p-2.5 border border-slate-200 rounded-lg text-xs bg-white focus:outline-none"
+                >
+                  <option value="depannage">Dépannage / Urgence</option>
+                  <option value="chantier">Chantier / Rénovation</option>
+                  <option value="entretien">Entretien / Visite annuelle</option>
+                </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Téléphone Client</label>
-                <input
-                  type="tel"
-                  placeholder="Ex: 06 12 34 56 78"
-                  value={clientPhone}
-                  onChange={(e) => setClientPhone(e.target.value)}
-                  className="w-full p-2.5 border border-slate-200 rounded-lg text-sm outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Adresse d'intervention (pour GPS)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Adresse</label>
                 <input
                   type="text"
-                  placeholder="Ex: 14 Rue de la République, 75011 Paris"
+                  placeholder="14 Rue des Lilas, 75020 Paris"
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  className="w-full p-2.5 border border-slate-200 rounded-lg text-sm outline-none"
+                  className="w-full p-2.5 border border-slate-200 rounded-lg text-xs focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Consignes / Notes (Optionnel)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Notes / Digicodes</label>
                 <input
                   type="text"
-                  placeholder="Ex: Code porte 1234, clé sous le paillasson"
+                  placeholder="Code A452, disjoncteur au sous-sol"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  className="w-full p-2.5 border border-slate-200 rounded-lg text-sm outline-none"
+                  className="w-full p-2.5 border border-slate-200 rounded-lg text-xs focus:outline-none"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-xs font-bold text-slate-400 hover:text-slate-600"
+                  className="px-3 py-2 text-xs font-semibold text-slate-500 hover:text-slate-700"
                 >
                   Annuler
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition"
                 >
-                  {submitting ? 'Enregistrement...' : 'Confirmer le RDV'}
+                  {submitting ? "Création..." : "Enregistrer"}
                 </button>
               </div>
             </form>

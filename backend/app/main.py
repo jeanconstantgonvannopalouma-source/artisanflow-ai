@@ -3,7 +3,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers import (
     documents, quotes, invoices, clients, settings,
-    catalog, accounting, dashboard, profitability, reminders, payments
+    catalog, accounting, dashboard, profitability, reminders, payments,
+    interventions, emails
 )
 from app.core.middleware import RateLimitMiddleware
 from app.core.logging_middleware import RequestLoggingMiddleware
@@ -32,6 +33,7 @@ app = FastAPI(
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_origins(),
@@ -53,6 +55,8 @@ app.include_router(dashboard.router, prefix="/api/v1")
 app.include_router(profitability.router, prefix="/api/v1")
 app.include_router(payments.router, prefix="/api/v1")
 app.include_router(reminders.router, prefix="/api/v1")
+app.include_router(interventions.router, prefix="/api/v1")
+app.include_router(emails.router, prefix="/api/v1")
 
 @app.get("/health")
 def health():
