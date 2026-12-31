@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
@@ -19,7 +20,8 @@ import {
   TrendingUp,
   Percent,
   CheckCircle,
-  AlertCircle
+  AlertCircle,
+  Trash2
 } from "lucide-react";
 
 interface QuoteItem {
@@ -64,6 +66,28 @@ export default function QuotesTable({
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
+
+  const handleDeleteQuote = async (quoteId: string, quoteNumber: string) => {
+    if (!window.confirm(`Êtes-vous sûr de vouloir supprimer définitivement le devis ${quoteNumber} ?`)) {
+      return;
+    }
+    try {
+      const supabase = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL || "",
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ""
+      );
+      // Supprimer les lignes d'abord puis le devis
+      await supabase.from("quote_lines").delete().eq("quote_id", quoteId);
+      const { error } = await supabase.from("quotes").delete().eq("id", quoteId);
+      if (error) throw error;
+      setActionSuccessMsg(`Devis ${quoteNumber} supprimé.`);
+      await fetchQuotes();
+    } catch (err: any) {
+      console.error("Erreur suppression:", err);
+      alert("Erreur lors de la suppression : " + (err.message || "Impossible de supprimer ce devis."));
+    }
+  };
+
 
   const fetchQuotes = async () => {
     try {

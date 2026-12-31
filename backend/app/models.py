@@ -1,5 +1,5 @@
 ﻿from sqlalchemy import Column, String, Float, Boolean, DateTime, ForeignKey, Date, BigInteger, Numeric, Text, JSON
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, ARRAY
 from sqlalchemy.orm import relationship
 import uuid
 from datetime import datetime
@@ -39,7 +39,7 @@ class Client(Base):
     city = Column(String(100), nullable=True)
     siret = Column(String(50), nullable=True)
     notes = Column(Text, nullable=True)
-    tags = Column(JSON, nullable=True)
+    tags = Column(ARRAY(String), nullable=True, default=list)
     client_type = Column(String(50), nullable=True, default="particulier")
     verification_status = Column(String(50), nullable=True, default="verified")
     is_archived = Column(Boolean, default=False)
@@ -57,7 +57,6 @@ class Client(Base):
     invoices = relationship("Invoice", back_populates="client", cascade="all, delete-orphan")
     quotes = relationship("Quote", back_populates="client", cascade="all, delete-orphan")
     interventions = relationship("Intervention", back_populates="client", cascade="all, delete-orphan")
-
 
 class Invoice(Base):
     __tablename__ = "invoices"
@@ -93,7 +92,6 @@ class Invoice(Base):
     client = relationship("Client", back_populates="invoices")
     reminders = relationship("Reminder", back_populates="invoice", cascade="all, delete-orphan")
 
-
 class Quote(Base):
     __tablename__ = "quotes"
 
@@ -124,7 +122,6 @@ class Quote(Base):
 
     client = relationship("Client", back_populates="quotes")
 
-
 class Reminder(Base):
     __tablename__ = "reminders"
 
@@ -143,7 +140,6 @@ class Reminder(Base):
     sent_at = Column(DateTime, nullable=True)
 
     invoice = relationship("Invoice", back_populates="reminders")
-
 
 class Intervention(Base):
     __tablename__ = "interventions"
