@@ -1,6 +1,7 @@
 ﻿"use client";
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import GuestQuoteGenerator from "@/components/GuestQuoteGenerator";
 import {
   Sparkles, ArrowRight, Zap, CheckCircle2, Mic, TrendingUp,
   Clock, Smartphone, Send, Building2, Calculator, Star, Check,
@@ -787,3 +788,4 @@ export default function Home() {
     </div>
   );
 }
+

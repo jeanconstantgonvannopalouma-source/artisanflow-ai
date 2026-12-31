@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 import React, { useState } from 'react';
 import Header from '@/components/Header';
 import MetricCards from '@/components/MetricCards';
@@ -12,6 +12,7 @@ import InvoicesTable from '@/components/InvoicesTable';
 import RemindersQueue from '@/components/RemindersQueue';
 import ClientsHub from '@/components/ClientsHub';
 import DispatchPlanner from '@/components/DispatchPlanner';
+import { useDraftQuoteMigration } from "@/hooks/useDraftQuoteMigration";
 import { LayoutDashboard, Users, Calendar } from 'lucide-react';
 
 const TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
@@ -107,3 +108,4 @@ export default function WorkspaceHome() {
     </div>
   );
 }
+
