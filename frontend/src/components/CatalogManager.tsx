@@ -6,7 +6,7 @@ import { useTenant } from "@/hooks/useTenant";
 import { Layers, Plus, Trash2, Search, Loader2 } from "lucide-react";
 
 export default function CatalogManager() {
-  const { tenantId } = useTenant();
+  const { tenantId, loading: tenantLoading } = useTenant();
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
@@ -15,17 +15,21 @@ export default function CatalogManager() {
   const [price, setPrice] = useState(100);
 
   const fetchItems = async () => {
-    if (!tenantId) return;
+    if (!tenantId) {
+      if (!tenantLoading) setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("catalog_items")
         .select("*")
         .eq("tenant_id", tenantId)
         .order("title");
+      if (error) throw error;
       setItems(data || []);
     } catch (e) {
-      console.error(e);
+      console.error("Erreur catalogue:", e);
     } finally {
       setLoading(false);
     }
@@ -33,7 +37,7 @@ export default function CatalogManager() {
 
   useEffect(() => {
     fetchItems();
-  }, [tenantId]);
+  }, [tenantId, tenantLoading]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,7 +82,7 @@ export default function CatalogManager() {
             placeholder="Désignation de la prestation"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs"
+            className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <div className="flex gap-2">
             <input
@@ -86,7 +90,7 @@ export default function CatalogManager() {
               placeholder="Unité (h, u, m²)"
               value={unit}
               onChange={(e) => setUnit(e.target.value)}
-              className="w-24 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-center"
+              className="w-24 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <input
               type="number"
@@ -94,7 +98,7 @@ export default function CatalogManager() {
               step="1"
               value={price}
               onChange={(e) => setPrice(Number(e.target.value))}
-              className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-right"
+              className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-right text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <button type="submit" className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-bold">
               OK
@@ -104,9 +108,14 @@ export default function CatalogManager() {
       )}
 
       {loading ? (
-        <div className="py-4 text-center text-xs text-slate-400">Chargement...</div>
+        <div className="py-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+          <Loader2 size={14} className="animate-spin text-blue-600" />
+          <span>Chargement du catalogue...</span>
+        </div>
       ) : items.length === 0 ? (
-        <div className="py-4 text-center text-xs text-slate-400">Aucun article enregistré.</div>
+        <div className="py-6 text-center text-xs text-slate-400">
+          <span>Aucun article pré-enregistré. Cliquez sur Ajouter pour vos prix récurrents.</span>
+        </div>
       ) : (
         <div className="space-y-2 max-h-48 overflow-y-auto">
           {items.map((item) => (

@@ -237,10 +237,12 @@ export default function QuotesTable({
           <span>Chargement sécurisé des devis...</span>
         </div>
       ) : filteredQuotes.length === 0 ? (
-        <div className="py-12 text-center border-2 border-dashed border-slate-200 rounded-2xl">
-          <FileText size={32} className="mx-auto text-slate-300 mb-2" />
-          <p className="text-xs font-semibold text-slate-600">Aucun devis enregistré</p>
-          <p className="text-[11px] text-slate-400 mt-1">Créez votre premier devis depuis la zone de saisie rapide.</p>
+        <div className="py-12 text-center border-2 border-dashed border-slate-200 rounded-3xl bg-slate-50/50 p-6 space-y-3">
+          <FileText size={36} className="mx-auto text-blue-500 mb-1" />
+          <h3 className="text-sm font-bold text-slate-800">Aucun devis pour le moment</h3>
+          <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            Utilisez la zone de saisie rapide ci-dessus ou importez une prestation pour créer votre premier devis conforme.
+          </p>
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -361,3 +363,4 @@ export default function QuotesTable({
     </div>
   );
 }
+

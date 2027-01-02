@@ -29,10 +29,10 @@ function WorkspaceContent() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <div className="text-center space-y-3">
           <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
-          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Ouverture de votre espace BTP...</p>
+          <p className="text-xs font-bold text-slate-600 uppercase tracking-wider">Ouverture de votre espace BTP...</p>
         </div>
       </div>
     );
@@ -41,7 +41,7 @@ function WorkspaceContent() {
   const activeTenantId = tenantId || undefined;
 
   return (
-    <div className="min-h-screen bg-slate-50/50 flex flex-col font-sans">
+    <div className="min-h-screen bg-slate-100 flex flex-col font-sans">
       <Header
         tenantId={activeTenantId || ""}
         activeTab={activeTab}
@@ -49,13 +49,14 @@ function WorkspaceContent() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        <div className="flex border-b border-slate-200 space-x-6">
+        {/* Navigation des Onglets avec Contraste Élevé */}
+        <div className="flex border-b border-slate-300 space-x-6">
           <button
             onClick={() => setActiveTab('dashboard')}
-            className={`flex items-center gap-2 pb-3 px-1 font-bold text-sm border-b-2 transition-all ${
+            className={`flex items-center gap-2 pb-3 px-2 font-black text-sm border-b-2 transition-all ${
               activeTab === 'dashboard'
                 ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
             <LayoutDashboard size={18} />
@@ -64,10 +65,10 @@ function WorkspaceContent() {
 
           <button
             onClick={() => setActiveTab('planning')}
-            className={`flex items-center gap-2 pb-3 px-1 font-bold text-sm border-b-2 transition-all ${
+            className={`flex items-center gap-2 pb-3 px-2 font-black text-sm border-b-2 transition-all ${
               activeTab === 'planning'
                 ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
             <Calendar size={18} />
@@ -76,10 +77,10 @@ function WorkspaceContent() {
 
           <button
             onClick={() => setActiveTab('clients')}
-            className={`flex items-center gap-2 pb-3 px-1 font-bold text-sm border-b-2 transition-all ${
+            className={`flex items-center gap-2 pb-3 px-2 font-black text-sm border-b-2 transition-all ${
               activeTab === 'clients'
                 ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
             }`}
           >
             <Users size={18} />
@@ -147,10 +148,10 @@ export default function WorkspaceHome() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
           <div className="text-center space-y-3">
             <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
-            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Chargement du Workspace...</p>
+            <p className="text-xs font-bold text-slate-600 uppercase tracking-wider">Chargement du Workspace...</p>
           </div>
         </div>
       }
