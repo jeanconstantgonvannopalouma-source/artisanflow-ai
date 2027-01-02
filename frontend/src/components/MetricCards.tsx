@@ -27,7 +27,7 @@ interface MetricCardsProps {
 }
 
 export function MetricCards({
-  tenantId = "1f6bab05-2753-49da-a452-1c4ee6ea9a88",
+  tenantId,
   refreshTrigger = 0,
   metrics: propMetrics,
   loading: propLoading,
@@ -127,3 +127,4 @@ export function MetricCards({
 }
 
 export default MetricCards;
+
