@@ -10,7 +10,7 @@ import {
 import axios from 'axios';
 import api, { API_BASE } from '@/services/api';
 
-const TENANT_ID = '1f6bab05-2753-49da-a452-1c4ee6ea9a88';
+
 
 // Encodeur PCM WAV 16-bit universel
 function encodeWAV(samples: Float32Array, sampleRate: number): Blob {
@@ -47,7 +47,7 @@ function encodeWAV(samples: Float32Array, sampleRate: number): Blob {
 }
 
 export default function UploadZone({
-    tenantId = "1f6bab05-2753-49da-a452-1c4ee6ea9a88",
+    tenantId,
     onQuoteCreated,
     onProcessed
 }: {
@@ -186,7 +186,7 @@ export default function UploadZone({
         formData.append('file', blob, 'chantier.wav');
 
         try {
-            const res = await axios.post(`${API_BASE}/documents/process-audio?tenant_id=${tenantId || TENANT_ID}`, formData, {
+            const res = await axios.post(`${API_BASE}/documents/process-audio?tenantId=${tenantId}`, formData, {
                 headers: { 'Content-Type': 'multipart/form-data' }
             });
 
@@ -230,7 +230,7 @@ export default function UploadZone({
         formData.append('file', selectedFile);
 
         try {
-            const res = await axios.post(`${API_BASE}/documents/process-file?tenant_id=${tenantId || TENANT_ID}`, formData, {
+            const res = await axios.post(`${API_BASE}/documents/process-file?tenantId=${tenantId}`, formData, {
                 headers: { 'Content-Type': 'multipart/form-data' }
             });
 
@@ -254,7 +254,7 @@ export default function UploadZone({
         setErrorMessage(null);
 
         try {
-            const res = await axios.post(`${API_BASE}/documents/process-text?tenant_id=${tenantId || TENANT_ID}`, {
+            const res = await axios.post(`${API_BASE}/documents/process-text?tenantId=${tenantId}`, {
                 raw_text: textToSend
             });
             setAiResult(res.data);
@@ -290,7 +290,7 @@ export default function UploadZone({
                 items: items
             };
 
-            await api.post(`/quotes/?tenant_id=${tenantId || TENANT_ID}`, payload);
+            await api.post(`/quotes/?tenantId=${tenantId}`, payload);
             setSuccessMessage(`✅ Devis officiel créé avec succès pour ${payload.client_name} !`);
             setAiResult(null);
             setLiveText('');
@@ -733,3 +733,5 @@ export default function UploadZone({
         </div>
     );
 }
+
+
