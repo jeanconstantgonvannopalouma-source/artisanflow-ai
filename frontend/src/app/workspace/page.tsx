@@ -1,5 +1,6 @@
 ﻿"use client";
-import React, { useState } from 'react';
+
+import React, { useState, Suspense } from 'react';
 import Header from '@/components/Header';
 import MetricCards from '@/components/MetricCards';
 import VatSummaryCard from '@/components/VatSummaryCard';
@@ -13,11 +14,12 @@ import RemindersQueue from '@/components/RemindersQueue';
 import ClientsHub from '@/components/ClientsHub';
 import DispatchPlanner from '@/components/DispatchPlanner';
 import { useDraftQuoteMigration } from "@/hooks/useDraftQuoteMigration";
-import { LayoutDashboard, Users, Calendar } from 'lucide-react';
+import { useTenant } from "@/hooks/useTenant";
+import { LayoutDashboard, Users, Calendar, Loader2 } from 'lucide-react';
 
-const TENANT_ID = "1f6bab05-2753-49da-a452-1c4ee6ea9a88";
-
-export default function WorkspaceHome() {
+function WorkspaceContent() {
+  useDraftQuoteMigration();
+  const { tenantId, loading } = useTenant();
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'planning' | 'clients'>('dashboard');
 
@@ -25,10 +27,23 @@ export default function WorkspaceHome() {
     setRefreshTrigger((prev) => prev + 1);
   };
 
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="text-center space-y-3">
+          <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
+          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Ouverture de votre espace BTP...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const activeTenantId = tenantId || undefined;
+
   return (
     <div className="min-h-screen bg-slate-50/50 flex flex-col font-sans">
       <Header
-        tenantId={TENANT_ID}
+        tenantId={activeTenantId || ""}
         activeTab={activeTab}
         onTabChange={setActiveTab}
       />
@@ -44,7 +59,7 @@ export default function WorkspaceHome() {
             }`}
           >
             <LayoutDashboard size={18} />
-            Tableau de Bord & Facturation
+            <span>Tableau de bord</span>
           </button>
 
           <button
@@ -56,7 +71,7 @@ export default function WorkspaceHome() {
             }`}
           >
             <Calendar size={18} />
-            Planning & Tournée Chantier
+            <span>Planning Chantiers</span>
           </button>
 
           <button
@@ -68,44 +83,79 @@ export default function WorkspaceHome() {
             }`}
           >
             <Users size={18} />
-            Hub Clients 360°
+            <span>Répertoire Clients</span>
           </button>
         </div>
 
         {activeTab === 'dashboard' && (
-          <>
-            <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
-              <div className="lg:col-span-3">
-                <AccountingExport />
-                <MetricCards tenantId={TENANT_ID} refreshTrigger={refreshTrigger} />
+          <div className="space-y-8 animate-fadeIn">
+            <MetricCards tenantId={activeTenantId} />
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+              <div className="lg:col-span-2 space-y-8">
+                <UploadZone
+                  tenantId={activeTenantId}
+                  onQuoteCreated={handleRefresh}
+                  onProcessed={handleRefresh}
+                />
+                <QuotesTable
+                  tenantId={activeTenantId}
+                  refreshTrigger={refreshTrigger}
+                  onConverted={handleRefresh}
+                />
+                <InvoicesTable
+                  tenantId={activeTenantId}
+                  refreshTrigger={refreshTrigger}
+                  onPaid={handleRefresh}
+                />
               </div>
-              <div className="lg:col-span-1">
-                <VatSummaryCard tenantId={TENANT_ID} refreshTrigger={refreshTrigger} />
+
+              <div className="space-y-8">
+                <VatSummaryCard tenantId={activeTenantId} />
+                <RemindersQueue
+                  tenantId={activeTenantId}
+                  refreshTrigger={refreshTrigger}
+                />
+                <ProfitabilityTracker />
+                <CatalogManager />
+                <AccountingExport
+                  tenantId={activeTenantId}
+                  refreshTrigger={refreshTrigger}
+                />
               </div>
             </div>
-
-            <UploadZone tenantId={TENANT_ID} onProcessed={handleRefresh} />
-
-            <CatalogManager />
-            <ProfitabilityTracker />
-
-            <div className="grid grid-cols-1 gap-8">
-              <RemindersQueue tenantId={TENANT_ID} refreshTrigger={refreshTrigger} onUpdated={handleRefresh} />
-              <QuotesTable tenantId={TENANT_ID} refreshTrigger={refreshTrigger} onConverted={handleRefresh} />
-              <InvoicesTable tenantId={TENANT_ID} refreshTrigger={refreshTrigger} onPaid={handleRefresh} />
-            </div>
-          </>
+          </div>
         )}
 
         {activeTab === 'planning' && (
-          <DispatchPlanner onRefreshNeeded={handleRefresh} />
+          <div className="animate-fadeIn">
+            <DispatchPlanner onRefreshNeeded={handleRefresh} />
+          </div>
         )}
 
         {activeTab === 'clients' && (
-          <ClientsHub />
+          <div className="animate-fadeIn">
+            <ClientsHub />
+          </div>
         )}
       </main>
     </div>
   );
 }
 
+export default function WorkspaceHome() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+          <div className="text-center space-y-3">
+            <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
+            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Chargement du Workspace...</p>
+          </div>
+        </div>
+      }
+    >
+      <WorkspaceContent />
+    </Suspense>
+  );
+}

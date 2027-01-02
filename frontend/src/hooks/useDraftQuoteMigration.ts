@@ -1,16 +1,16 @@
 ﻿"use client";
 
 import { useEffect } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 
 export function useDraftQuoteMigration() {
-  const searchParams = useSearchParams();
   const router = useRouter();
 
   useEffect(() => {
     const migrateDraft = async () => {
-      const draftStr = typeof window !== "undefined" ? localStorage.getItem("artisanflow_guest_draft") : null;
+      if (typeof window === "undefined") return;
+      const draftStr = localStorage.getItem("artisanflow_guest_draft");
       if (!draftStr) return;
 
       try {
@@ -88,13 +88,14 @@ export function useDraftQuoteMigration() {
         localStorage.removeItem("artisanflow_guest_draft");
         console.log("Devis invité migré avec succès :", quoteData.id);
 
-        // Nettoyer l'URL
-        router.replace("/workspace");
+        if (window.location.search.includes("action=migrate_draft")) {
+          router.replace("/workspace");
+        }
       } catch (err) {
         console.error("Erreur lors de la migration du devis invité :", err);
       }
     };
 
     migrateDraft();
-  }, [searchParams, router]);
+  }, [router]);
 }
