@@ -1,12 +1,10 @@
 ﻿"use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import {
-  FileText, CheckCircle2, Clock, Copy, Download, ExternalLink,
-  Sparkles, ShieldCheck, Mail, Send, CreditCard, Receipt,
-  ArrowRight, TrendingUp, Percent, CheckCircle, AlertCircle, Trash2, Loader2
+  FileText, CheckCircle2, Clock, Copy, Plus, X,
+  Receipt, CheckCircle, AlertCircle, Trash2, Loader2, Sparkles
 } from "lucide-react";
 
 interface QuoteItem {
@@ -29,12 +27,9 @@ interface Quote {
   deposit_percentage?: number;
   deposit_amount?: number;
   status: "draft" | "sent" | "signed" | "rejected" | "converted";
-  validity_months?: number;
   created_at: string;
   signed_at?: string;
-  signed_by_name?: string;
   site_address?: string;
-  quote_lines?: QuoteItem[];
 }
 
 interface QuotesTableProps {
@@ -53,6 +48,17 @@ export default function QuotesTable({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "draft" | "signed" | "converted">("all");
+
+  // Modale de création rapide
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newClientName, setNewClientName] = useState("");
+  const [newClientEmail, setNewClientEmail] = useState("");
+  const [newSiteAddress, setNewSiteAddress] = useState("");
+  const [newVatRate, setNewVatRate] = useState(10);
+  const [newLineDesc, setNewLineDesc] = useState("Prestation travaux BTP");
+  const [newLineQty, setNewLineQty] = useState(1);
+  const [newLinePrice, setNewLinePrice] = useState(850);
 
   const fetchQuotes = async () => {
     if (!tenantId) {
@@ -75,24 +81,14 @@ export default function QuotesTable({
           deposit_percentage,
           deposit_amount,
           status,
-          validity_months,
           created_at,
           signed_at,
-          signed_by_name,
           site_address,
           clients (
             name,
             email,
             phone,
             address
-          ),
-          quote_lines (
-            id,
-            description,
-            unit,
-            quantity,
-            unit_price_ht,
-            total_ht
           )
         `)
         .eq("tenant_id", tenantId)
@@ -111,70 +107,97 @@ export default function QuotesTable({
     fetchQuotes();
   }, [tenantId, refreshTrigger]);
 
-  const handleDeleteQuote = async (quoteId: string, quoteNumber: string) => {
-    if (!confirm(`Confirmer la suppression définitive du devis ${quoteNumber} ?`)) return;
+  const handleCreateQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tenantId || !newClientName.trim()) return;
 
+    setCreating(true);
+    try {
+      // 1. Créer le client
+      let clientId = null;
+      const { data: clientData } = await supabase
+        .from("clients")
+        .insert({
+          tenant_id: tenantId,
+          name: newClientName.trim(),
+          email: newClientEmail.trim() || null,
+          address: newSiteAddress.trim() || null,
+        })
+        .select("id")
+        .single();
+
+      if (clientData) clientId = clientData.id;
+
+      // 2. Calculs
+      const totalHT = newLineQty * newLinePrice;
+      const totalTTC = totalHT * (1 + newVatRate / 100);
+      const quoteNumber = `DEV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+      // 3. Insérer le devis
+      const { data: quoteData, error: quoteErr } = await supabase
+        .from("quotes")
+        .insert({
+          tenant_id: tenantId,
+          client_id: clientId,
+          quote_number: quoteNumber,
+          status: "draft",
+          total_ht: totalHT,
+          vat_rate: newVatRate,
+          total_ttc: totalTTC,
+          deposit_percentage: 30,
+          deposit_amount: totalTTC * 0.3,
+          site_address: newSiteAddress || null,
+          validity_months: 3,
+          reminders_enabled: true,
+        })
+        .select("id")
+        .single();
+
+      if (quoteErr) throw quoteErr;
+
+      // 4. Insérer la ligne
+      await supabase.from("quote_lines").insert({
+        quote_id: quoteData.id,
+        description: newLineDesc,
+        quantity: newLineQty,
+        unit: "forfait",
+        unit_price_ht: newLinePrice,
+        total_ht: totalHT,
+        position: 1,
+      });
+
+      setShowCreateModal(false);
+      setNewClientName("");
+      setNewClientEmail("");
+      setNewSiteAddress("");
+      setActionSuccessMsg(`Devis ${quoteNumber} créé avec succès !`);
+      setTimeout(() => setActionSuccessMsg(null), 3000);
+      await fetchQuotes();
+    } catch (err: any) {
+      alert("Erreur création devis : " + err.message);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleDeleteQuote = async (quoteId: string, quoteNumber: string) => {
+    if (!confirm(`Confirmer la suppression du devis ${quoteNumber} ?`)) return;
     try {
       await supabase.from("quote_lines").delete().eq("quote_id", quoteId);
-      const { error } = await supabase.from("quotes").delete().eq("id", quoteId).eq("tenant_id", tenantId);
-      if (error) throw error;
-
+      await supabase.from("quotes").delete().eq("id", quoteId).eq("tenant_id", tenantId);
       setActionSuccessMsg(`Devis ${quoteNumber} supprimé.`);
       setTimeout(() => setActionSuccessMsg(null), 3000);
       await fetchQuotes();
     } catch (err: any) {
-      console.error("Erreur suppression:", err);
-      alert("Erreur lors de la suppression du devis.");
+      alert("Erreur suppression devis.");
     }
   };
 
   const handleCopySignLink = (quoteId: string) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const signUrl = `${origin}/sign/${quoteId}`;
-    navigator.clipboard.writeText(signUrl);
+    navigator.clipboard.writeText(`${origin}/sign/${quoteId}`);
     setCopiedId(quoteId);
     setTimeout(() => setCopiedId(null), 2500);
-  };
-
-  const handleConvertToInvoice = async (quote: Quote) => {
-    if (!tenantId) return;
-    try {
-      const invoiceNumber = `FACT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-      // 1. Créer la facture
-      const { data: invData, error: invErr } = await supabase
-        .from("invoices")
-        .insert({
-          tenant_id: tenantId,
-          client_id: quote.client_id,
-          quote_id: quote.id,
-          invoice_number: invoiceNumber,
-          status: "pending",
-          total_ht: quote.total_ht,
-          total_tva: (quote.total_ht * (quote.vat_rate || 20)) / 100,
-          total_ttc: quote.total_ttc,
-          due_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-        })
-        .select()
-        .single();
-
-      if (invErr) throw invErr;
-
-      // 2. Mettre à jour le statut du devis
-      await supabase
-        .from("quotes")
-        .update({ status: "converted" })
-        .eq("id", quote.id)
-        .eq("tenant_id", tenantId);
-
-      setActionSuccessMsg(`Facture ${invoiceNumber} créée avec succès.`);
-      setTimeout(() => setActionSuccessMsg(null), 3000);
-      if (onConverted) onConverted();
-      await fetchQuotes();
-    } catch (err: any) {
-      console.error("Erreur conversion facture:", err);
-      alert("Erreur lors de la transformation en facture.");
-    }
   };
 
   const filteredQuotes = useMemo(() => {
@@ -195,32 +218,33 @@ export default function QuotesTable({
           </p>
         </div>
 
-        {/* Filtres rapides */}
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+        <div className="flex items-center gap-3">
           <button
-            onClick={() => setFilter("all")}
-            className={`px-3 py-1.5 rounded-lg transition ${
-              filter === "all" ? "bg-white text-slate-900 shadow-sm font-bold" : "text-slate-500 hover:text-slate-800"
-            }`}
+            onClick={() => setShowCreateModal(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-blue-500/20"
           >
-            Tous ({quotes.length})
+            <Plus size={16} />
+            <span>Nouveau Devis</span>
           </button>
-          <button
-            onClick={() => setFilter("signed")}
-            className={`px-3 py-1.5 rounded-lg transition ${
-              filter === "signed" ? "bg-white text-emerald-700 shadow-sm font-bold" : "text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            Signés
-          </button>
-          <button
-            onClick={() => setFilter("draft")}
-            className={`px-3 py-1.5 rounded-lg transition ${
-              filter === "draft" ? "bg-white text-slate-900 shadow-sm font-bold" : "text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            Brouillons
-          </button>
+
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+            <button
+              onClick={() => setFilter("all")}
+              className={`px-2.5 py-1 rounded-lg transition ${
+                filter === "all" ? "bg-white text-slate-900 shadow-xs font-bold" : "text-slate-500"
+              }`}
+            >
+              Tous ({quotes.length})
+            </button>
+            <button
+              onClick={() => setFilter("signed")}
+              className={`px-2.5 py-1 rounded-lg transition ${
+                filter === "signed" ? "bg-white text-emerald-700 shadow-xs font-bold" : "text-slate-500"
+              }`}
+            >
+              Signés
+            </button>
+          </div>
         </div>
       </div>
 
@@ -234,15 +258,22 @@ export default function QuotesTable({
       {loading ? (
         <div className="py-12 text-center text-slate-400 text-xs font-medium flex items-center justify-center gap-2">
           <Loader2 size={16} className="animate-spin text-blue-600" />
-          <span>Chargement sécurisé des devis...</span>
+          <span>Chargement des devis...</span>
         </div>
       ) : filteredQuotes.length === 0 ? (
         <div className="py-12 text-center border-2 border-dashed border-slate-200 rounded-3xl bg-slate-50/50 p-6 space-y-3">
           <FileText size={36} className="mx-auto text-blue-500 mb-1" />
           <h3 className="text-sm font-bold text-slate-800">Aucun devis pour le moment</h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Utilisez la zone de saisie rapide ci-dessus ou importez une prestation pour créer votre premier devis conforme.
+            Créez votre premier devis BTP officiel en moins d'une minute avec mentions légales Factur-X.
           </p>
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 transition"
+          >
+            <Plus size={16} />
+            <span>Créer mon 1er Devis BTP</span>
+          </button>
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -258,109 +289,192 @@ export default function QuotesTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-              {filteredQuotes.map((q) => {
-                const clientName = q.clients?.name || "Client Particulier";
-                const isSigned = q.status === "signed";
-                const isConverted = q.status === "converted";
-
-                return (
-                  <tr key={q.id} className="hover:bg-slate-50/80 transition">
-                    <td className="py-3 px-2 font-bold text-slate-900">
-                      <span>{q.quote_number}</span>
-                      <span className="block text-[10px] text-slate-400 font-normal">
-                        {new Date(q.created_at).toLocaleDateString("fr-FR")}
+              {filteredQuotes.map((q) => (
+                <tr key={q.id} className="hover:bg-slate-50/80 transition">
+                  <td className="py-3 px-2 font-bold text-slate-900">
+                    <span>{q.quote_number}</span>
+                    <span className="block text-[10px] text-slate-400 font-normal">
+                      {new Date(q.created_at).toLocaleDateString("fr-FR")}
+                    </span>
+                  </td>
+                  <td className="py-3 px-2">
+                    <span className="font-bold text-slate-900 block">{q.clients?.name || "Client"}</span>
+                    {q.site_address && (
+                      <span className="text-[10px] text-slate-400 block truncate max-w-[180px]">
+                        📍 {q.site_address}
                       </span>
-                    </td>
-
-                    <td className="py-3 px-2">
-                      <span className="font-bold text-slate-900 block">{clientName}</span>
-                      {q.site_address && (
-                        <span className="text-[10px] text-slate-400 block truncate max-w-[180px]">
-                          📍 {q.site_address}
-                        </span>
-                      )}
-                    </td>
-
-                    <td className="py-3 px-2 font-semibold">
-                      {Number(q.total_ht || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
-                    </td>
-
-                    <td className="py-3 px-2">
-                      <span className="font-bold text-slate-900">
-                        {Number(q.total_ttc || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
+                    )}
+                  </td>
+                  <td className="py-3 px-2 font-semibold">
+                    {Number(q.total_ht || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
+                  </td>
+                  <td className="py-3 px-2">
+                    <span className="font-bold text-slate-900">
+                      {Number(q.total_ttc || 0).toLocaleString("fr-FR", { minimumFractionDigits: 2 })} €
+                    </span>
+                    <span className="block text-[10px] text-slate-400 font-normal">TVA {q.vat_rate || 10}%</span>
+                  </td>
+                  <td className="py-3 px-2">
+                    {q.status === "signed" ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 font-bold rounded-lg text-[10px] border border-emerald-200">
+                        <CheckCircle2 size={12} />
+                        <span>Signé</span>
                       </span>
-                      <span className="block text-[10px] text-slate-400 font-normal">
-                        TVA {q.vat_rate || 10}%
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 text-amber-700 font-bold rounded-lg text-[10px] border border-amber-200">
+                        <Clock size={12} />
+                        <span>En attente</span>
                       </span>
-                    </td>
-
-                    <td className="py-3 px-2">
-                      {isSigned ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 font-bold rounded-lg text-[10px] border border-emerald-200">
-                          <CheckCircle2 size={12} />
-                          <span>Signé</span>
-                        </span>
-                      ) : isConverted ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 text-blue-700 font-bold rounded-lg text-[10px] border border-blue-200">
-                          <Receipt size={12} />
-                          <span>Facturé</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 text-amber-700 font-bold rounded-lg text-[10px] border border-amber-200">
-                          <Clock size={12} />
-                          <span>En attente</span>
-                        </span>
-                      )}
-                    </td>
-
-                    <td className="py-3 px-2 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {/* Lien signature client */}
-                        <button
-                          type="button"
-                          onClick={() => handleCopySignLink(q.id)}
-                          title="Copier le lien de signature mobile pour le client"
-                          className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                        >
-                          {copiedId === q.id ? (
-                            <span className="text-[10px] font-bold text-emerald-600">Copié !</span>
-                          ) : (
-                            <Copy size={14} />
-                          )}
-                        </button>
-
-                        {/* Transformer en facture si signé */}
-                        {isSigned && (
-                          <button
-                            type="button"
-                            onClick={() => handleConvertToInvoice(q)}
-                            title="Transformer en Facture"
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold transition shadow-sm"
-                          >
-                            <Receipt size={12} />
-                            <span>Facturer</span>
-                          </button>
+                    )}
+                  </td>
+                  <td className="py-3 px-2 text-right">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => handleCopySignLink(q.id)}
+                        title="Copier le lien de signature mobile"
+                        className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                      >
+                        {copiedId === q.id ? (
+                          <span className="text-[10px] font-bold text-emerald-600">Lien Copié !</span>
+                        ) : (
+                          <Copy size={14} />
                         )}
-
-                        {/* Supprimer */}
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteQuote(q.id, q.quote_number)}
-                          title="Supprimer ce devis"
-                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                      </button>
+                      <button
+                        onClick={() => handleDeleteQuote(q.id, q.quote_number)}
+                        title="Supprimer"
+                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Modal Création Rapide Devis */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                <Sparkles size={18} className="text-blue-600" />
+                <span>Nouveau Devis Rapide BTP</span>
+              </h3>
+              <button onClick={() => setShowCreateModal(false)} className="text-slate-400 hover:text-slate-700">
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateQuote} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Nom du Client *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="M. Marc Dupont"
+                    value={newClientName}
+                    onChange={(e) => setNewClientName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Email Client</label>
+                  <input
+                    type="email"
+                    placeholder="client@gmail.com"
+                    value={newClientEmail}
+                    onChange={(e) => setNewClientEmail(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Adresse du Chantier</label>
+                <input
+                  type="text"
+                  placeholder="12 rue de la République, 75011 Paris"
+                  value={newSiteAddress}
+                  onChange={(e) => setNewSiteAddress(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Désignation des Travaux</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Remplacement chauffe-eau & raccordements"
+                  value={newLineDesc}
+                  onChange={(e) => setNewLineDesc(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Quantité</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={newLineQty}
+                    onChange={(e) => setNewLineQty(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-center font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Prix Unitaire HT (€)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="10"
+                    value={newLinePrice}
+                    onChange={(e) => setNewLinePrice(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-right font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Taux TVA</label>
+                  <select
+                    value={newVatRate}
+                    onChange={(e) => setNewVatRate(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value={10}>10% (Rénov)</option>
+                    <option value={20}>20% (Neuf)</option>
+                    <option value={5.5}>5.5% (RGE)</option>
+                    <option value={0}>0% (Autoliq)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="px-4 py-2.5 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs hover:bg-slate-200 transition"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-lg shadow-blue-500/20 transition disabled:opacity-50"
+                >
+                  {creating ? "Création..." : "Enregistrer le Devis"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>
   );
 }
-
